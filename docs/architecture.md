@@ -5,21 +5,32 @@
 ```mermaid
 flowchart LR
     Client["React + Vite Frontend\n(Stadium Glass UI + Web Audio / TTS)"]
-    API["Express + TypeScript API"]
-    WS["Socket.IO Hub\n(seq + replay buffer)"]
+    API["Stateless Express + TypeScript API Pods"]
+    WS["Socket.IO Hub\n(@socket.io/redis-adapter + PG replay)"]
+    Redis["Redis (TLS / Upstash)\n(Pub/Sub, Lua Rate Limit, Leader Leases)"]
     SportScore["SportScore Public API v1\n(Live Scores + Scorecards)"]
     Sportmonks["Sportmonks v2\n(Optional Captain/Photo Enrichment)"]
     Groq["Groq LLM\n(Ask the Match + Moderation + Commentary)"]
-    PG["PostgreSQL + Prisma\n(Persistent Balls, Matches, Cache)"]
+    PG["PostgreSQL 17 + Prisma\n(Users, Matches, Balls, Predictions, Chat)"]
 
     Client <-->|REST /api/*| API
     Client <-->|WebSocket / Replay| WS
-    API --> SportScore
-    API --> Sportmonks
-    API --> Groq
+    API <--> Redis
+    WS <--> Redis
     API --> PG
-    API --> WS
+    API --> Groq
+    API -->|"Leader: krikbuzz:leader:cricket-data-sync"| SportScore
+    API -->|"Leader only"| Sportmonks
 ```
+
+## Distributed Coordination & Leader Election
+
+When `REDIS_URL` is configured (or in production):
+- **BallSimulator** acquires an atomic Redis lease (`krikbuzz:leader:ball-simulator`, TTL `SIMULATOR_LEASE_TTL_MS`, default `15000ms`) via `LeaderElector` + `RedisLeaderLeaseStore`.
+- **CricketDataScheduler** acquires a separate atomic Redis lease (`krikbuzz:leader:cricket-data-sync`, TTL `CRICKET_SYNC_LEASE_TTL_MS`, default `30000ms`) so only one instance polls SportScore and Sportmonks.
+- Leases use `SET NX PX` for acquisition and owner-checked atomic Lua scripts for renewal and release.
+- **Fail-closed:** if renewal fails or Redis disconnects, leadership is immediately revoked and both the simulator and provider sync scheduler stop.
+- **Single-instance local development:** when `REDIS_URL` is unset and `REDIS_REQUIRED !== true`, local dev runs without Redis coordination.
 
 ## Live-First Data Source Enforcement
 

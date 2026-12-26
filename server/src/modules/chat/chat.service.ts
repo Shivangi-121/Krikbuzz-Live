@@ -1,6 +1,10 @@
 import { randomUUID } from 'crypto';
 import { AppError } from '../../middleware/errorHandler';
 import type { GroqClient } from '../ai/groq.client';
+import {
+  InMemoryChatRateLimiter,
+  type ChatRateLimiter,
+} from './chatRateLimiter';
 
 export interface ChatMessageDTO {
   id: string;
@@ -76,9 +80,6 @@ const ABUSIVE_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(retard|nigger|faggot)\b/i,
 ];
 
-const CHAT_RATE_WINDOW_MS = 10_000;
-const CHAT_RATE_MAX_MESSAGES = 5;
-
 /**
  * Deterministic rule-based fallback moderation used when Groq is unconfigured,
  * rate-limited, or errors. Ensures abusive messages are blocked safely.
@@ -98,39 +99,25 @@ export function runRuleModeration(text: string): ModerationResult {
 
 export interface ChatServiceOptions {
   repository?: ChatRepository;
+  rateLimiter?: ChatRateLimiter;
   groq?: GroqClient;
 }
 
 export class ChatService {
   private readonly repository: ChatRepository;
+  private readonly rateLimiter: ChatRateLimiter;
   private readonly groq: GroqClient | undefined;
-  private readonly rateBuckets = new Map<string, number[]>();
 
   constructor(optionsOrGroq?: ChatServiceOptions | GroqClient) {
     if (optionsOrGroq && 'createChatCompletion' in optionsOrGroq) {
       this.repository = new InMemoryChatRepository();
+      this.rateLimiter = new InMemoryChatRateLimiter();
       this.groq = optionsOrGroq;
     } else {
       this.repository = optionsOrGroq?.repository ?? new InMemoryChatRepository();
+      this.rateLimiter = optionsOrGroq?.rateLimiter ?? new InMemoryChatRateLimiter();
       this.groq = optionsOrGroq?.groq;
     }
-  }
-
-  private enforceRateLimit(userId: string): void {
-    const now = Date.now();
-    const recent = (this.rateBuckets.get(userId) ?? []).filter(
-      (ts) => now - ts < CHAT_RATE_WINDOW_MS
-    );
-
-    if (recent.length >= CHAT_RATE_MAX_MESSAGES) {
-      throw new AppError(
-        'Rate limit exceeded: maximum 5 chat messages per 10 seconds',
-        429
-      );
-    }
-
-    recent.push(now);
-    this.rateBuckets.set(userId, recent);
   }
 
   public async moderateMessage(text: string): Promise<ModerationResult> {
@@ -178,11 +165,18 @@ export class ChatService {
     userName: string;
     text: string;
   }): Promise<ChatMessageDTO> {
-    this.enforceRateLimit(input.userId);
-
+    // Moderate BEFORE consuming a rate-limit slot so rejected messages do not count.
     const moderation = await this.moderateMessage(input.text);
     if (!moderation.allowed) {
       throw new AppError(moderation.reason ?? 'Message rejected by moderation', 422);
+    }
+
+    const rateResult = await this.rateLimiter.consume(input.userId);
+    if (!rateResult.allowed) {
+      throw new AppError(
+        'Rate limit exceeded: maximum 5 chat messages per 10 seconds',
+        429
+      );
     }
 
     // Only approved messages are persisted.

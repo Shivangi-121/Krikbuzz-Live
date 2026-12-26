@@ -23,6 +23,22 @@ const envSchema = z.object({
       'DATABASE_URL must be a PostgreSQL connection string (postgresql://...)'
     ),
 
+  // Redis configuration (horizontal scaling: Socket.IO adapter & distributed chat rate limiter)
+  REDIS_URL: z
+    .string()
+    .optional()
+    .transform((value) => (value && value.trim().length > 0 ? value.trim() : undefined))
+    .refine(
+      (value) => !value || value.startsWith('redis://') || value.startsWith('rediss://'),
+      'REDIS_URL must be a Redis connection string (redis://... or rediss://...)'
+    ),
+  // Explicit opt-in/opt-out for single-instance local development.
+  // In production, Redis is required unless explicitly disabled with REDIS_REQUIRED=false.
+  REDIS_REQUIRED: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+
   // Not consumed until the authentication milestone; validated early so misconfiguration surfaces now.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters').optional(),
 
@@ -33,6 +49,8 @@ const envSchema = z.object({
     .transform((value) => value === 'true'),
   SIMULATOR_MATCH_ID: z.string().min(1).default('demo'),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(60000).default(3000),
+  SIMULATOR_LEASE_KEY: z.string().min(1).default('krikbuzz:leader:ball-simulator'),
+  SIMULATOR_LEASE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(15000),
   MATCH_MAX_LEGAL_BALLS: z.coerce.number().int().min(6).max(3000).default(120),
 
   // External cricket data provider configuration
@@ -45,6 +63,8 @@ const envSchema = z.object({
     .default('https://cricket.sportmonks.com/api/v2.0'),
   CRICKET_API_TOKEN: z.string().optional(),
   CRICKET_SYNC_INTERVAL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
+  CRICKET_SYNC_LEASE_KEY: z.string().min(1).default('krikbuzz:leader:cricket-data-sync'),
+  CRICKET_SYNC_LEASE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
   CRICKET_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
   // Groq AI configuration (Milestone 4) — keep GROQ_API_KEY exclusively server-side

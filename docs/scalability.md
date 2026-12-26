@@ -9,13 +9,14 @@
 
 ## Practical Scaling Strategy
 
-| Layer | Current (Milestone Evaluation) | Target at 100,000 Concurrent Fans |
+| Layer | Current (Implemented) | Target at 100,000 Concurrent Fans |
 |---|---|---|
-| **WebSocket Fan-Out** | Single-process `SocketHub` | Multiple stateless API pods + **`@socket.io/redis-adapter`** (Redis Pub/Sub) |
+| **WebSocket Fan-Out** | `SocketHub` with **`@socket.io/redis-adapter`** + PostgreSQL replay | Horizontally scaled stateless API pods behind WS-aware load balancer |
 | **API Auth & Sessions** | Stateless HS256 JWT (`auth.middleware.ts`) | Already horizontally scalable; migrate secret to KMS/Vault |
-| **Users / Predictions / Chat** | In-memory repositories (with Prisma schema ready) | Switch repositories to PostgreSQL + **PgBouncer** transaction pooling |
-| **Rate Limiting** | In-memory sliding-window maps | Move to Redis (`INCR` + `EXPIRE` Lua scripts) shared across pods |
-| **External Provider Sync** | Centralized single-node `CricketDataScheduler` | Single leader-elected worker (Redis lock) writes to Redis + Postgres; API pods read cache only |
+| **Users / Predictions / Chat** | **PostgreSQL 17 + Prisma** (`Prisma*Repository`) | Add **PgBouncer** transaction pooling + read replicas |
+| **Rate Limiting** | **Atomic Redis Lua** sliding window (5 msgs / 10s / user) | Already distributed across all pods |
+| **External Provider Sync** | **Leader-elected** `CricketDataScheduler` (`krikbuzz:leader:cricket-data-sync`) | Persist synced snapshots into Redis/PostgreSQL so non-leader pods never serve stale local state |
+| **Ball Simulator** | **Leader-elected** `BallSimulator` (`krikbuzz:leader:ball-simulator`) | Already single-leader across replicas |
 | **AI Commentary & Ask the Match** | Async fire-and-forget + per-event cache | Dedicated BullMQ/Redis worker queue; cache identical Q&A per match+over |
 | **TTS Audio** | Browser `window.speechSynthesis` (**$0 server cost**) | Zero server load; if upgrading to neural TTS, synthesize **once per event** and serve MP3/Opus via CDN |
 | **Backpressure & Observability** | Basic console logs | Structured JSON logs, OpenTelemetry traces, Prometheus latency/error alerts, slow-consumer drop policies |

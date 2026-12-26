@@ -2,13 +2,22 @@ import http from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase, prisma } from './config/database';
 import { env } from './config/env';
+import {
+  connectRedisBundle,
+  sanitizeRedisError,
+  type RedisConnectionBundle,
+} from './config/redis';
 import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
 import { GroqClient } from './modules/ai/groq.client';
 import { MatchAssistantService } from './modules/ai/matchAssistant.service';
 import { AuthService } from './modules/auth/auth.service';
 import { PrismaUserRepository } from './modules/auth/prismaUser.repository';
-import { recordBallForMatch } from './modules/balls/ball.service';
+import { getBallsSince, recordBallForMatch } from './modules/balls/ball.service';
 import { ChatService } from './modules/chat/chat.service';
+import {
+  InMemoryChatRateLimiter,
+  RedisChatRateLimiter,
+} from './modules/chat/chatRateLimiter';
 import { PrismaChatRepository } from './modules/chat/prismaChat.repository';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
 import { PredictionService } from './modules/predictions/prediction.service';
@@ -25,6 +34,10 @@ import { GroqResearchClient } from './modules/player-enrichment/groqResearch.cli
 import { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
 import type { WebResearchClient } from './modules/player-enrichment/researchClient.interface';
 import { BallSimulator } from './simulator/ballSimulator';
+import {
+  LeaderElector,
+  RedisLeaderLeaseStore,
+} from './simulator/leaderElection';
 import { SocketHub } from './websocket/socketHub';
 
 const groqClient = new GroqClient({
@@ -61,11 +74,15 @@ const aiCommentaryGenerator = new CommentaryGeneratorService(groqClient);
 const matchAssistantService = new MatchAssistantService(groqClient);
 
 let socketHub: SocketHub | null = null;
+let leaderElector: LeaderElector | null = null;
+let cricketSyncLeaderElector: LeaderElector | null = null;
+let requireLeaderElection = false;
 
 const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
+  canExecuteTick: () => !requireLeaderElection || Boolean(leaderElector?.leader),
   onBallPersisted: (result) => {
     socketHub?.broadcastDemoBall(env.SIMULATOR_MATCH_ID, result);
     // Asynchronous AI commentary generation — never blocks score persistence.
@@ -116,17 +133,29 @@ const cricketDataService = new CricketDataService({
   persistToDatabase: false,
   demoHooks: {
     pause: async () => {
+      await leaderElector?.stop();
       await simulator.stop();
     },
     resume: async () => {
-      if (dbConnected && env.SIMULATOR_ENABLED) {
+      if (!dbConnected || !env.SIMULATOR_ENABLED) {
+        return;
+      }
+      if (leaderElector) {
+        await leaderElector.start();
+      } else if (!requireLeaderElection) {
         await simulator.start();
+      } else {
+        console.warn(
+          '[LeaderElection] Redis leadership unavailable; simulator will stay stopped (fail-closed).'
+        );
       }
     },
   },
 });
 
-const cricketScheduler = new CricketDataScheduler(cricketDataService, env.CRICKET_SYNC_INTERVAL_MS);
+const cricketScheduler = new CricketDataScheduler(cricketDataService, env.CRICKET_SYNC_INTERVAL_MS, {
+  canExecuteSync: () => !requireLeaderElection || Boolean(cricketSyncLeaderElector?.leader),
+});
 
 /**
  * Connects to PostgreSQL before accepting traffic.
@@ -152,8 +181,72 @@ async function initDatabase(): Promise<boolean> {
   }
 }
 
+async function initRedis(): Promise<RedisConnectionBundle | null> {
+  const redisRequired =
+    env.REDIS_REQUIRED ?? env.NODE_ENV === 'production';
+
+  if (!env.REDIS_URL) {
+    if (redisRequired) {
+      console.error(
+        '[Redis] REDIS_URL is required in production (or when REDIS_REQUIRED=true). Exiting.'
+      );
+      process.exit(1);
+    }
+    console.warn(
+      '[Redis] REDIS_URL not set; running in explicit single-instance mode (development only).'
+    );
+    return null;
+  }
+
+  try {
+    const bundle = await connectRedisBundle(env.REDIS_URL);
+    const health = await bundle.ping();
+    console.log(`[Redis] Connected (ping=${health.ok ? 'PONG' : 'FAILED'}, ${health.latencyMs}ms)`);
+    return bundle;
+  } catch (error) {
+    console.error(`[Redis] Connection failed: ${sanitizeRedisError(error)}`);
+    if (redisRequired) {
+      process.exit(1);
+    }
+    console.warn('[Redis] Continuing in single-instance mode (development only).');
+    return null;
+  }
+}
+
 async function bootstrap(): Promise<void> {
   dbConnected = await initDatabase();
+  const redisBundle = await initRedis();
+  requireLeaderElection =
+    Boolean(env.REDIS_URL) || (env.REDIS_REQUIRED ?? env.NODE_ENV === 'production');
+
+  if (redisBundle) {
+    const leaseStore = new RedisLeaderLeaseStore(redisBundle.commandClient);
+    leaderElector = new LeaderElector({
+      store: leaseStore,
+      leaseKey: env.SIMULATOR_LEASE_KEY,
+      ttlMs: env.SIMULATOR_LEASE_TTL_MS,
+      onAcquire: async () => {
+        if (dbConnected && env.SIMULATOR_ENABLED) {
+          await simulator.start();
+        }
+      },
+      onLose: async () => {
+        await simulator.stop();
+      },
+    });
+    cricketSyncLeaderElector = new LeaderElector({
+      store: leaseStore,
+      leaseKey: env.CRICKET_SYNC_LEASE_KEY,
+      ttlMs: env.CRICKET_SYNC_LEASE_TTL_MS,
+      onAcquire: () => {
+        cricketScheduler.start();
+      },
+      onLose: async () => {
+        await cricketScheduler.stop();
+      },
+    });
+  }
+
   cricketDataService.setDatabasePersistence(dbConnected);
   enrichmentCacheStore.setDbEnabled(dbConnected);
 
@@ -161,8 +254,12 @@ async function bootstrap(): Promise<void> {
   // Production always uses PostgreSQL/Prisma repositories (never silent in-memory fallback).
   const authService = new AuthService(new PrismaUserRepository(prisma), jwtSecret);
   const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
+  const chatRateLimiter = redisBundle
+    ? new RedisChatRateLimiter(redisBundle.commandClient)
+    : new InMemoryChatRateLimiter();
   const chatService = new ChatService({
     repository: new PrismaChatRepository(prisma),
+    rateLimiter: chatRateLimiter,
     groq: groqClient,
   });
 
@@ -189,7 +286,23 @@ const app = createApp({
     },
   });
   const server = http.createServer(app);
-  socketHub = new SocketHub(server, env.CLIENT_URL);
+  socketHub = new SocketHub(server, env.CLIENT_URL, {
+    redisPubClient: redisBundle?.pubClient,
+    redisSubClient: redisBundle?.subClient,
+    replayBalls: dbConnected
+      ? async (matchId: string, since: number, limit: number) => {
+          const balls = await getBallsSince(matchId, since, limit);
+          return balls.map((ball) => ({
+            seq: ball.seq,
+            type: 'ball' as const,
+            matchSource: 'DEMO_SIMULATOR' as const,
+            matchId,
+            timestamp: new Date().toISOString(),
+            payload: { ball },
+          }));
+        }
+      : undefined,
+  });
 
   server.listen(env.PORT, () => {
     console.log(
@@ -202,8 +315,16 @@ const app = createApp({
       );
     }
 
-    // Always run the centralized sync scheduler (it manages real-vs-demo fallback internally).
-    cricketScheduler.start();
+    // Run centralized sync scheduler via leader election whenever Redis is configured/required.
+    if (cricketSyncLeaderElector) {
+      void cricketSyncLeaderElector.start();
+    } else if (!requireLeaderElection) {
+      cricketScheduler.start();
+    } else {
+      console.warn(
+        '[CricketData] Redis leadership unavailable; scheduled provider sync will stay paused (fail-closed).'
+      );
+    }
 
     if (!dbConnected) {
       console.warn('[Simulator] Database unavailable; demo simulator will stay paused.');
@@ -217,9 +338,12 @@ const app = createApp({
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
 
     Promise.allSettled([
+      cricketSyncLeaderElector ? cricketSyncLeaderElector.stop() : Promise.resolve(),
       cricketScheduler.stop(),
+      leaderElector ? leaderElector.stop() : Promise.resolve(),
       simulator.stop(),
       socketHub ? socketHub.close() : Promise.resolve(),
+      redisBundle ? redisBundle.close() : Promise.resolve(),
     ]).finally(() => {
       server.close(() => {
         console.log('HTTP server closed.');

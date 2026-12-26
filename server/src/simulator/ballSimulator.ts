@@ -16,6 +16,11 @@ export interface BallSimulatorConfig {
    * Left unused in Milestone 3; Milestone 4 will plug WebSocket broadcasting here.
    */
   onBallPersisted?: (event: PersistedBallResult) => void;
+  /**
+   * Optional leadership guard evaluated right before persisting each tick.
+   * Returning false stops the simulator immediately (fail-closed).
+   */
+  canExecuteTick?: () => boolean;
 }
 
 /**
@@ -117,6 +122,14 @@ export class BallSimulator {
   }
 
   private async runSingleTick(): Promise<void> {
+    if (this.config.canExecuteTick && !this.config.canExecuteTick()) {
+      console.warn(
+        `[Simulator] Leadership guard denied tick for match "${this.config.matchId}". Stopping loop.`
+      );
+      this.isRunning = false;
+      return;
+    }
+
     try {
       const result = await recordBallForMatch(this.config.matchId, generateDeliveryOutcome, {
         maxLegalBalls: this.config.maxLegalBalls,
