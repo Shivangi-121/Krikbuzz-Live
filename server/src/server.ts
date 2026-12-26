@@ -5,7 +5,12 @@ import { env } from './config/env';
 import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
 import { GroqClient } from './modules/ai/groq.client';
 import { MatchAssistantService } from './modules/ai/matchAssistant.service';
+import { AuthService, InMemoryUserRepository } from './modules/auth/auth.service';
+import { recordBallForMatch } from './modules/balls/ball.service';
+import { ChatService } from './modules/chat/chat.service';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
+import { PredictionService } from './modules/predictions/prediction.service';
+import { generateDeliveryOutcome } from './simulator/outcomeGenerator';
 import { CricketDataScheduler } from './modules/cricket-data/cricketData.scheduler';
 import { CricketDataService } from './modules/cricket-data/cricketData.service';
 import type { CricketDataProvider } from './modules/cricket-data/providers/cricketProvider.interface';
@@ -149,11 +154,32 @@ async function bootstrap(): Promise<void> {
   cricketDataService.setDatabasePersistence(dbConnected);
   enrichmentCacheStore.setDbEnabled(dbConnected);
 
-  const app = createApp({
+const jwtSecret = env.JWT_SECRET ?? 'dev-only-jwt-secret-change-in-production-min32';
+const authService = new AuthService(new InMemoryUserRepository(), jwtSecret);
+const predictionService = new PredictionService();
+const chatService = new ChatService(groqClient);
+
+const app = createApp({
     cricketDataService,
     matchAssistantService,
     playerResearchService,
     playerEnrichmentAdminToken: env.PLAYER_ENRICHMENT_ADMIN_TOKEN,
+    authService,
+    jwtSecret,
+    predictionService,
+    chatService,
+    onSimulateBall: async (matchId: string) => {
+      const result = await recordBallForMatch(matchId, generateDeliveryOutcome, {
+        maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
+      });
+      if (result) {
+        socketHub?.broadcastDemoBall(matchId, result);
+      }
+      return result;
+    },
+    onChatApproved: (msg) => {
+      socketHub?.broadcastChatMessage(msg.matchId, msg);
+    },
   });
   const server = http.createServer(app);
   socketHub = new SocketHub(server, env.CLIENT_URL);
