@@ -17,7 +17,7 @@ export function MatchSelector({
   label = 'Select Match',
 }: MatchSelectorProps) {
   return (
-    <div className="flex flex-col gap-1 sm:min-w-[260px]">
+    <div className="flex w-full min-w-0 max-w-full flex-col gap-1 sm:w-auto sm:min-w-[260px]">
       <label
         htmlFor="match-selector"
         className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90"
