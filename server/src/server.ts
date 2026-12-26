@@ -2,6 +2,9 @@ import http from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { env } from './config/env';
+import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
+import { GroqClient } from './modules/ai/groq.client';
+import { MatchAssistantService } from './modules/ai/matchAssistant.service';
 import { CricketDataScheduler } from './modules/cricket-data/cricketData.scheduler';
 import { CricketDataService } from './modules/cricket-data/cricketData.service';
 import type { CricketDataProvider } from './modules/cricket-data/providers/cricketProvider.interface';
@@ -9,10 +12,36 @@ import { SportmonksProvider } from './modules/cricket-data/providers/sportmonks.
 import { SportScoreProvider } from './modules/cricket-data/providers/sportscore.provider';
 import { BallSimulator } from './simulator/ballSimulator';
 
+const groqClient = new GroqClient({
+  apiKey: env.GROQ_API_KEY,
+  baseUrl: env.GROQ_API_BASE_URL,
+  model: env.GROQ_MODEL,
+  timeoutMs: env.GROQ_TIMEOUT_MS,
+});
+
+const aiCommentaryGenerator = new CommentaryGeneratorService(groqClient);
+const matchAssistantService = new MatchAssistantService(groqClient);
+
 const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
+  onBallPersisted: (result) => {
+    // Asynchronous AI commentary generation — never blocks score persistence.
+    aiCommentaryGenerator.enqueue({
+      eventKey: `${env.SIMULATOR_MATCH_ID}:${result.ball.seq}`,
+      battingTeam: result.innings.battingTeam,
+      bowlingTeam: result.innings.bowlingTeam,
+      inningsNumber: result.ball.inningsNumber,
+      overNumber: result.ball.overNumber,
+      ballInOver: result.ball.ballInOver,
+      batsmanRuns: result.ball.batsmanRuns,
+      extraRuns: result.ball.extraRuns,
+      extraType: result.ball.extraType,
+      isWicket: result.ball.isWicket,
+      wicketType: result.ball.wicketType,
+    });
+  },
 });
 
 let dbConnected = false;
@@ -76,7 +105,7 @@ async function bootstrap(): Promise<void> {
   dbConnected = await initDatabase();
   cricketDataService.setDatabasePersistence(dbConnected);
 
-  const app = createApp({ cricketDataService });
+  const app = createApp({ cricketDataService, matchAssistantService });
   const server = http.createServer(app);
 
   server.listen(env.PORT, () => {

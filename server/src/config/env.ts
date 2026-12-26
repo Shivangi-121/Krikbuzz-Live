@@ -46,6 +46,12 @@ const envSchema = z.object({
   CRICKET_API_TOKEN: z.string().optional(),
   CRICKET_SYNC_INTERVAL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
   CRICKET_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+
+  // Groq AI configuration (Milestone 4) — keep GROQ_API_KEY exclusively server-side
+  GROQ_API_KEY: z.string().optional(),
+  GROQ_API_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
+  GROQ_MODEL: z.string().min(1).default('openai/gpt-oss-120b'),
+  GROQ_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 });
 
 const parsed = envSchema.safeParse(process.env);

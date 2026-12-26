@@ -1,6 +1,7 @@
 import { ArrowRight, MapPin, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import type { NormalizedLiveMatch } from '../../types/cricket';
+import { TeamLogo } from '../players/TeamLogo';
 import { Badge } from '../ui/Badge';
 
 interface LiveMatchCardProps {
@@ -52,17 +53,7 @@ export function LiveMatchCard({ match, isStale = false }: LiveMatchCardProps) {
             className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3.5 py-2.5"
           >
             <div className="flex min-w-0 items-center gap-2.5">
-              {team.logoUrl ? (
-                <img
-                  src={team.logoUrl}
-                  alt={team.name}
-                  className="h-7 w-7 rounded-full object-cover ring-1 ring-slate-700"
-                />
-              ) : (
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 font-mono text-[10px] font-bold text-emerald-300 ring-1 ring-emerald-500/30">
-                  {team.code}
-                </div>
-              )}
+              <TeamLogo name={team.name} code={team.code} logoUrl={team.logoUrl} size="sm" />
               <span className="truncate text-sm font-bold text-white">{team.name}</span>
             </div>
 

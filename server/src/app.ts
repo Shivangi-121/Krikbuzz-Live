@@ -3,12 +3,15 @@ import express, { Application, Request, Response } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { createAskTheMatchRouter } from './modules/ai/ai.routes';
+import type { MatchAssistantService } from './modules/ai/matchAssistant.service';
 import { createCricketDataRouter } from './modules/cricket-data/cricketData.routes';
 import type { CricketDataService } from './modules/cricket-data/cricketData.service';
 import { matchRouter } from './modules/matches/match.routes';
 
 export interface CreateAppOptions {
   cricketDataService?: CricketDataService;
+  matchAssistantService?: MatchAssistantService;
 }
 
 /**
@@ -43,6 +46,13 @@ export function createApp(options: CreateAppOptions = {}): Application {
   // External real-world cricket data & fallback status routes
   if (options.cricketDataService) {
     app.use('/api/cricket', createCricketDataRouter(options.cricketDataService));
+
+    if (options.matchAssistantService) {
+      app.use(
+        '/api/cricket/matches/:id/ask',
+        createAskTheMatchRouter(options.cricketDataService, options.matchAssistantService)
+      );
+    }
   }
 
   // Unmatched routes & centralized error handling
