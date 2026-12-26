@@ -26,6 +26,8 @@ import {
 import { PrismaChatRepository } from './modules/chat/prismaChat.repository';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
 import { RedisCricketDataCacheStore } from './modules/cricket-data/cricketData.cache';
+import { settleCompletedOverFromPersistedBalls } from './modules/predictions/overSettlement';
+import { PredictionReconciliationScheduler } from './modules/predictions/predictionReconciliation';
 import { PredictionService } from './modules/predictions/prediction.service';
 import { PrismaPredictionRepository } from './modules/predictions/prismaPrediction.repository';
 import { generateDeliveryOutcome } from './simulator/outcomeGenerator';
@@ -85,7 +87,9 @@ const matchAssistantService = new MatchAssistantService(groqClient);
 let socketHub: SocketHub | null = null;
 let leaderElector: LeaderElector | null = null;
 let cricketSyncLeaderElector: LeaderElector | null = null;
+let reconcileLeaderElector: LeaderElector | null = null;
 let requireLeaderElection = false;
+let predictionServiceRef: PredictionService | null = null;
 
 const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
@@ -98,6 +102,21 @@ const simulator = new BallSimulator({
   },
   onBallPersisted: (result) => {
     socketHub?.broadcastDemoBall(env.SIMULATOR_MATCH_ID, result);
+    // Automatic idempotent over settlement strictly from persisted balls.
+    if (predictionServiceRef && (result.isEndOfOver || result.isInningsCompleted)) {
+      void settleCompletedOverFromPersistedBalls(
+        predictionServiceRef,
+        env.SIMULATOR_MATCH_ID,
+        result.ball.inningsNumber,
+        result.ball.overNumber,
+        { allowPartialInningsEnd: result.isInningsCompleted }
+      ).catch((err: unknown) => {
+        console.error(
+          '[Predictions] Over settlement error:',
+          err instanceof Error ? err.message : String(err)
+        );
+      });
+    }
     // Asynchronous AI commentary generation — never blocks score persistence.
     aiCommentaryGenerator.enqueue({
       eventKey: `${env.SIMULATOR_MATCH_ID}:${result.ball.seq}`,
@@ -232,6 +251,15 @@ async function bootstrap(): Promise<void> {
   requireLeaderElection =
     Boolean(env.REDIS_URL) || (env.REDIS_REQUIRED ?? env.NODE_ENV === 'production');
 
+  const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
+  predictionServiceRef = predictionService;
+  const reconciliationScheduler = new PredictionReconciliationScheduler(predictionService, {
+    intervalMs: env.PREDICTION_RECONCILE_INTERVAL_MS,
+    canExecute: () => !requireLeaderElection || Boolean(reconcileLeaderElector?.leader),
+    getFencingContext: () => reconcileLeaderElector?.getFencingContext() ?? null,
+    requireFencing: requireLeaderElection,
+  });
+
   let unsubscribeRedisStatus: (() => void) | null = null;
   if (redisBundle) {
     const leaseStore = new RedisLeaderLeaseStore(redisBundle.commandClient);
@@ -275,13 +303,35 @@ async function bootstrap(): Promise<void> {
         await cricketScheduler.stop();
       },
     });
+    reconcileLeaderElector = new LeaderElector({
+      store: leaseStore,
+      leaseKey: env.PREDICTION_RECONCILE_LEASE_KEY,
+      ttlMs: env.PREDICTION_RECONCILE_LEASE_TTL_MS,
+      activateFence: async (fencing) => {
+        if (!dbConnected) {
+          throw new Error('Database unavailable for reconciliation fence activation');
+        }
+        await prisma.$transaction(async (tx) => {
+          await assertAndAdvanceFence(tx, fencing);
+        });
+      },
+      onAcquire: () => {
+        if (dbConnected) {
+          reconciliationScheduler.start();
+        }
+      },
+      onLose: async () => {
+        await reconciliationScheduler.stop();
+      },
+    });
 
-    // Immediately revoke BOTH leadership leases on any Redis disconnect/error event.
+    // Immediately revoke ALL leadership leases on any Redis disconnect/error event.
     // Reconnecting ('ready') never restores leadership without a fresh lease acquisition.
     unsubscribeRedisStatus = redisBundle.onStatusChange((status) => {
       if (status === 'error' || status === 'reconnecting') {
         void leaderElector?.revokeImmediately(`redis_${status}`);
         void cricketSyncLeaderElector?.revokeImmediately(`redis_${status}`);
+        void reconcileLeaderElector?.revokeImmediately(`redis_${status}`);
       }
     });
   }
@@ -322,7 +372,6 @@ async function bootstrap(): Promise<void> {
   }
   // Production always uses PostgreSQL/Prisma repositories (never silent in-memory fallback).
   const authService = new AuthService(new PrismaUserRepository(prisma), jwtSecret);
-  const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
   const chatRateLimiter = redisBundle
     ? new RedisChatRateLimiter(redisBundle.commandClient, {
         failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
@@ -416,6 +465,15 @@ const app = createApp({
       });
       if (result) {
         socketHub?.broadcastDemoBall(matchId, result);
+        if (result.isEndOfOver || result.isInningsCompleted) {
+          await settleCompletedOverFromPersistedBalls(
+            predictionService,
+            matchId,
+            result.ball.inningsNumber,
+            result.ball.overNumber,
+            { allowPartialInningsEnd: result.isInningsCompleted }
+          );
+        }
       }
       return result;
     },
@@ -464,6 +522,13 @@ const app = createApp({
       );
     }
 
+    // Run durable prediction settlement reconciliation once PostgreSQL & Redis are ready.
+    if (reconcileLeaderElector) {
+      void reconcileLeaderElector.start();
+    } else if (!requireLeaderElection && dbConnected) {
+      reconciliationScheduler.start();
+    }
+
     if (!dbConnected) {
       console.warn('[Simulator] Database unavailable; demo simulator will stay paused.');
     }
@@ -492,13 +557,18 @@ const app = createApp({
           await Promise.allSettled([
             cricketSyncLeaderElector ? cricketSyncLeaderElector.stop() : Promise.resolve(),
             leaderElector ? leaderElector.stop() : Promise.resolve(),
+            reconcileLeaderElector ? reconcileLeaderElector.stop() : Promise.resolve(),
           ]);
         },
       },
       {
         name: 'schedulers-and-simulator',
         run: async () => {
-          await Promise.allSettled([cricketScheduler.stop(), simulator.stop()]);
+          await Promise.allSettled([
+            cricketScheduler.stop(),
+            simulator.stop(),
+            reconciliationScheduler.stop(),
+          ]);
         },
       },
       {

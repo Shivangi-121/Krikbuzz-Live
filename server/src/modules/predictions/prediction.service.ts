@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { AppError } from '../../middleware/errorHandler';
+import type { FencingContext } from '../../utils/fencing';
 
 export type PredictionBucketLabel = '0-5' | '6-10' | '11+';
 
@@ -75,7 +76,8 @@ export interface PredictionRepository {
     matchId: string,
     inningsNumber: number,
     overNumber: number,
-    actualRuns: number
+    actualRuns: number,
+    options?: { fencing?: FencingContext }
   ): Promise<number>;
   getLeaderboard(matchId: string): Promise<LeaderboardEntryDTO[]>;
   getMatchProgress?(matchId: string): Promise<MatchProgress | null>;
@@ -159,7 +161,8 @@ export class InMemoryPredictionRepository implements PredictionRepository {
       if (
         record.matchId === matchId &&
         record.inningsNumber === inningsNumber &&
-        record.overNumber === overNumber
+        record.overNumber === overNumber &&
+        record.settledAt === null
       ) {
         record.points = scorePredictionBucket(record.bucket, actualRuns);
         record.actualRuns = actualRuns;
@@ -251,9 +254,16 @@ export class PredictionService {
     matchId: string,
     inningsNumber: number,
     overNumber: number,
-    actualRuns: number
+    actualRuns: number,
+    options?: { fencing?: FencingContext }
   ): Promise<number> {
-    return this.repository.settleOver(matchId, inningsNumber, overNumber, actualRuns);
+    return this.repository.settleOver(
+      matchId,
+      inningsNumber,
+      overNumber,
+      actualRuns,
+      options
+    );
   }
 
   public async getLeaderboard(matchId: string): Promise<LeaderboardEntryDTO[]> {

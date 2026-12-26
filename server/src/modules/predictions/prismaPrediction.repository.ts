@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { PredictionBucket } from '@prisma/client';
 import { AppError } from '../../middleware/errorHandler';
+import { assertAndAdvanceFence, type FencingContext } from '../../utils/fencing';
 import { mapPrismaError } from '../../utils/prismaErrors';
 import {
   scorePredictionBucket,
@@ -154,35 +155,41 @@ export class PrismaPredictionRepository implements PredictionRepository {
     matchId: string,
     inningsNumber: number,
     overNumber: number,
-    actualRuns: number
+    actualRuns: number,
+    options?: { fencing?: FencingContext }
   ): Promise<number> {
     try {
       return await this.prisma.$transaction(async (tx) => {
+        if (options?.fencing) {
+          await assertAndAdvanceFence(tx, options.fencing);
+        }
+
         const predictions = await tx.prediction.findMany({
-          where: { matchId, inningsNumber, overNumber },
+          where: { matchId, inningsNumber, overNumber, settledAt: null },
           select: { id: true, bucket: true },
         });
 
         if (predictions.length === 0) return 0;
 
         const now = new Date();
-        await Promise.all(
-          predictions.map((prediction) =>
-            tx.prediction.update({
-              where: { id: prediction.id },
-              data: {
-                points: scorePredictionBucket(
-                  PRISMA_BUCKET_TO_LABEL[prediction.bucket],
-                  actualRuns
-                ),
-                actualRuns,
-                settledAt: now,
-              },
-            })
-          )
-        );
+        let settledCount = 0;
+        for (const prediction of predictions) {
+          // Conditional atomic update guarantees exactly-once settlement under concurrency.
+          const updated = await tx.prediction.updateMany({
+            where: { id: prediction.id, settledAt: null },
+            data: {
+              points: scorePredictionBucket(
+                PRISMA_BUCKET_TO_LABEL[prediction.bucket],
+                actualRuns
+              ),
+              actualRuns,
+              settledAt: now,
+            },
+          });
+          settledCount += updated.count;
+        }
 
-        return predictions.length;
+        return settledCount;
       });
     } catch (error) {
       throw mapPrismaError(error) ?? error;

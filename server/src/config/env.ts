@@ -57,6 +57,12 @@ export const envSchema = z.object({
   AI_ASK_RATE_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
   ENRICHMENT_REFRESH_RATE_MAX: z.coerce.number().int().min(1).max(100).default(5),
   ENRICHMENT_REFRESH_RATE_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
+  PREDICTION_RECONCILE_INTERVAL_MS: z.coerce.number().int().min(1000).max(600000).default(60000),
+  PREDICTION_RECONCILE_LEASE_KEY: z
+    .string()
+    .min(1)
+    .default('krikbuzz:leader:prediction-reconciliation'),
+  PREDICTION_RECONCILE_LEASE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
   SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
 
   // Not consumed until the authentication milestone; validated early so misconfiguration surfaces now.
