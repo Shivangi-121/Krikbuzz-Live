@@ -1,3 +1,5 @@
+export type MatchDataSource = 'LIVE_PROVIDER' | 'DEMO_SIMULATOR';
+
 export type NormalizedMatchStatus = 'UPCOMING' | 'LIVE' | 'COMPLETED' | 'ABANDONED';
 
 export type ProviderConnectionStatus = 'UNCONFIGURED' | 'HEALTHY' | 'ERROR' | 'RATE_LIMITED';
@@ -148,6 +150,7 @@ export interface CricketDataStatusDTO {
 }
 
 export interface LiveMatchesApiResponse {
+  matchSource: MatchDataSource;
   source: 'provider' | 'stale_provider' | 'demo_fallback' | 'error';
   providerStatus: ProviderConnectionStatus;
   demoFallbackActive: boolean;

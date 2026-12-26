@@ -1,6 +1,14 @@
 import { ArrowLeft, MessageSquareText, Pause, Play, Radio, RotateCcw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import type { CricketAudioEventType } from '../audio/commentaryQueue';
+import { CommentaryVoiceController } from '../audio/commentaryVoice';
+import {
+  buildLocalizedCommentary,
+  type CommentaryLanguage,
+} from '../audio/localizedCommentary';
+import { StadiumAudioEngine } from '../audio/stadiumAudioEngine';
+import { AudioControlPanel } from '../components/broadcast/AudioControlPanel';
 import { BroadcastAlertBanner } from '../components/broadcast/BroadcastAlertBanner';
 import { CurrentOverStrip } from '../components/broadcast/CurrentOverStrip';
 import { MatchIntelligenceCharts } from '../components/broadcast/MatchIntelligenceCharts';
@@ -11,15 +19,126 @@ import {
   computeDemoSnapshot,
   DEMO_BALL_SCRIPT,
   formatDemoOvers,
+  type DemoComputedBall,
 } from '../data/demoBroadcastMatch';
+import { useAudioStore } from '../store/useAudioStore';
+
+function mapDemoBallToAudioType(ball: DemoComputedBall, isMatchWon: boolean): CricketAudioEventType {
+  if (isMatchWon) return 'MATCH_WIN';
+  if (ball.isWicket) return 'WICKET';
+  if (ball.extraType === 'WIDE') return 'WIDE';
+  if (ball.extraType === 'NO_BALL') return 'NO_BALL';
+  if (ball.batterRuns === 6) return 'SIX';
+  if (ball.batterRuns === 4) return 'FOUR';
+  if (ball.batterRuns === 3) return 'TRIPLE';
+  if (ball.batterRuns === 2) return 'DOUBLE';
+  if (ball.batterRuns === 1) return 'SINGLE';
+  return 'DOT';
+}
 
 const TICK_INTERVAL_MS = 3000;
 
 export function DemoBroadcastPage() {
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(true);
+  const [liveCaption, setLiveCaption] = useState<string | null>(null);
+  const [flashClass, setFlashClass] = useState('');
+
+  const audioPrefs = useAudioStore();
+  const sfxEngineRef = useRef<StadiumAudioEngine | null>(null);
+  const voiceRef = useRef<CommentaryVoiceController | null>(null);
 
   const snapshot = useMemo(() => computeDemoSnapshot(step), [step]);
+
+  // Initialize & cleanly dispose audio resources on leave.
+  useEffect(() => {
+    const sfx = new StadiumAudioEngine();
+    const voice = new CommentaryVoiceController((caption) => setLiveCaption(caption));
+    sfxEngineRef.current = sfx;
+    voiceRef.current = voice;
+
+    return () => {
+      voice.reset();
+      sfx.dispose();
+      sfxEngineRef.current = null;
+      voiceRef.current = null;
+    };
+  }, []);
+
+  // Keep engine & voice controller synced with user preferences.
+  useEffect(() => {
+    sfxEngineRef.current?.applySettings({
+      masterMuted: audioPrefs.masterMuted,
+      ambienceEnabled: audioPrefs.ambienceEnabled,
+      sfxEnabled: audioPrefs.sfxEnabled,
+      crowdVolume: audioPrefs.crowdVolume,
+      effectsVolume: audioPrefs.effectsVolume,
+    });
+    voiceRef.current?.applySettings({
+      enabled: audioPrefs.commentaryEnabled,
+      masterMuted: audioPrefs.masterMuted,
+      volume: audioPrefs.commentaryVolume,
+    });
+  }, [
+    audioPrefs.masterMuted,
+    audioPrefs.ambienceEnabled,
+    audioPrefs.sfxEnabled,
+    audioPrefs.crowdVolume,
+    audioPrefs.effectsVolume,
+    audioPrefs.commentaryEnabled,
+    audioPrefs.commentaryVolume,
+  ]);
+
+  // Trigger audio + visual celebration on each newly arrived delivery.
+  useEffect(() => {
+    const ball = snapshot.latestBall;
+    if (!ball) return;
+
+    const audioType = mapDemoBallToAudioType(ball, snapshot.score >= snapshot.target);
+    const eventKey = `demo-ind-eng:${ball.seq}`;
+
+    if (audioType === 'SIX') {
+      setFlashClass('ring-2 ring-yellow-300/70 shadow-[0_0_50px_rgba(250,204,21,0.35)]');
+    } else if (audioType === 'FOUR') {
+      setFlashClass('ring-2 ring-emerald-400/70 shadow-[0_0_45px_rgba(52,211,153,0.3)]');
+    } else if (audioType === 'WICKET') {
+      setFlashClass('ring-2 ring-rose-500/70 shadow-[0_0_50px_rgba(244,63,94,0.35)]');
+    } else {
+      setFlashClass('');
+    }
+
+    const localizedText = buildLocalizedCommentary(audioPrefs.language, {
+      type: audioType,
+      batterName: ball.batterName,
+      bowlerName: ball.bowlerName,
+      runs: ball.totalRuns,
+      englishFallback: ball.commentary,
+      wicketText: ball.wicketText,
+    });
+
+    sfxEngineRef.current?.playEvent(audioType);
+    voiceRef.current?.enqueue({
+      eventKey,
+      text: localizedText,
+      type: audioType,
+      volume: audioPrefs.commentaryVolume,
+      language: audioPrefs.language,
+    });
+
+    const timer = window.setTimeout(() => setFlashClass(''), 1400);
+    return () => window.clearTimeout(timer);
+  }, [snapshot.latestBall?.seq, snapshot.score, snapshot.target, audioPrefs.commentaryVolume, audioPrefs.language]);
+
+  const handleEnableAudio = async () => {
+    const unlocked = (await sfxEngineRef.current?.unlock()) ?? false;
+    audioPrefs.setAudioUnlocked(unlocked);
+  };
+
+  const handlePreviewVoice = async (lang: CommentaryLanguage, text: string) => {
+    const unlocked = (await sfxEngineRef.current?.unlock()) ?? false;
+    if (unlocked) audioPrefs.setAudioUnlocked(true);
+    voiceRef.current?.preview(lang, text);
+  };
 
   useEffect(() => {
     if (!playing || snapshot.isFinished) return;
@@ -30,6 +149,9 @@ export function DemoBroadcastPage() {
   }, [playing, step, snapshot.isFinished]);
 
   const handleReset = () => {
+    voiceRef.current?.reset();
+    setLiveCaption(null);
+    setFlashClass('');
     setStep(0);
     setPlaying(true);
   };
@@ -101,11 +223,21 @@ export function DemoBroadcastPage() {
         </span>
       </div>
 
+      {/* Broadcast Audio Control Panel */}
+      <AudioControlPanel
+        onEnableAudio={() => void handleEnableAudio()}
+        onPreviewVoice={(lang, text) => void handlePreviewVoice(lang, text)}
+        liveCaption={liveCaption}
+        note="Synthesized original stadium crowd ambience, horns & stump-rattle SFX + Indian English / Hindi / Hinglish commentary. Switching language applies cleanly to upcoming deliveries."
+      />
+
       {/* Broadcast Celebration / Wicket Alert */}
       <BroadcastAlertBanner ball={snapshot.latestBall} />
 
       {/* Main Broadcast Scoreboard */}
-      <section className="stadium-glass-hero relative overflow-hidden rounded-3xl p-6 sm:p-8">
+      <section
+        className={`stadium-glass-hero relative overflow-hidden rounded-3xl p-6 transition-all duration-300 sm:p-8 ${flashClass}`}
+      >
         <div className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-emerald-400/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -right-24 h-72 w-72 rounded-full bg-green-400/12 blur-3xl" />
         <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-yellow-300 to-emerald-500" />
@@ -295,7 +427,16 @@ export function DemoBroadcastPage() {
                   <p className="text-[11px] font-semibold text-emerald-300">
                     {ball.bowlerName} to {ball.batterName}
                   </p>
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-100">{ball.commentary}</p>
+                  <p className="mt-0.5 text-xs leading-relaxed text-slate-100">
+                    {buildLocalizedCommentary(audioPrefs.language, {
+                      type: mapDemoBallToAudioType(ball, false),
+                      batterName: ball.batterName,
+                      bowlerName: ball.bowlerName,
+                      runs: ball.totalRuns,
+                      englishFallback: ball.commentary,
+                      wicketText: ball.wicketText,
+                    })}
+                  </p>
                 </div>
               </li>
             ))}

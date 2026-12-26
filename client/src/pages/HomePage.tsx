@@ -1,12 +1,11 @@
-import { AlertCircle, ArrowRight, Bot, Flame, Play, Trophy, Tv } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Flame, Play, Radio, Trophy, Tv } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { DataFreshnessBar } from '../components/scoreboard/DataFreshnessBar';
 import { HeroLiveMatch } from '../components/scoreboard/HeroLiveMatch';
 import { LiveMatchCard } from '../components/scoreboard/LiveMatchCard';
-import { LiveMatchPanel } from '../components/scoreboard/LiveMatchPanel';
 import { Badge } from '../components/ui/Badge';
 import { useCricketLiveFeed } from '../hooks/useCricketLiveFeed';
-import { useLiveMatchPolling } from '../hooks/useLiveMatchPolling';
+import { DemoBroadcastPage } from './DemoBroadcastPage';
 
 const UPCOMING_PILLARS = [
   {
@@ -36,20 +35,56 @@ const UPCOMING_PILLARS = [
 ];
 
 export function HomePage() {
-  const { status: cricketStatus, liveFeed, loading: feedLoading, error: feedError } =
-    useCricketLiveFeed();
+  const {
+    status: cricketStatus,
+    liveFeed,
+    loading: feedLoading,
+    error: feedError,
+    socketState,
+  } = useCricketLiveFeed();
 
-  // Demo match polling is only displayed when backend sets demoFallbackActive = true.
-  const demoState = useLiveMatchPolling('demo');
   const realMatches = liveFeed?.matches ?? [];
   const showRealMatches = realMatches.length > 0;
   const featuredMatch = showRealMatches ? realMatches[0] : null;
-  const showDemoFallback = !showRealMatches && liveFeed?.demoFallbackActive === true;
+  const showAutoDemoFallback = !showRealMatches && liveFeed?.demoFallbackActive === true;
+
+  // Live-First, Simulation-Only-As-Fallback:
+  // Automatically render the simulated India vs England broadcast ONLY when zero genuine live matches exist.
+  if (!feedLoading && !feedError && showAutoDemoFallback) {
+    return (
+      <div className="space-y-4">
+        <div className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
+          <DataFreshnessBar status={cricketStatus} />
+        </div>
+        <DemoBroadcastPage />
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-      {/* Data Freshness Strip */}
-      <DataFreshnessBar status={cricketStatus} />
+      {/* Data Freshness & Real-Time Socket Strip */}
+      <div className="space-y-2">
+        <DataFreshnessBar status={cricketStatus} />
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-slate-400">
+          <span className="inline-flex items-center gap-1.5">
+            <Radio
+              className={`h-3 w-3 ${
+                socketState === 'connected'
+                  ? 'text-emerald-400'
+                  : socketState === 'reconnecting'
+                  ? 'text-yellow-300'
+                  : 'text-slate-500'
+              }`}
+            />
+            Realtime stream:{' '}
+            <strong className="font-semibold text-slate-200 uppercase">{socketState}</strong>
+          </span>
+          {showRealMatches && (
+            <Badge variant="green">matchSource: LIVE_PROVIDER</Badge>
+          )}
+        </div>
+      </div>
 
       {/* Featured Hero Live Match */}
       {featuredMatch && (
@@ -67,14 +102,14 @@ export function HomePage() {
               id="live-matches-heading"
               className="text-lg font-extrabold tracking-wide text-white uppercase sm:text-xl"
             >
-              {showRealMatches ? 'All Live Matches' : 'Live Matches'}
+              All Live Matches
             </h2>
           </div>
           <span className="text-xs font-medium text-slate-400">
             {showRealMatches
-              ? `${realMatches.length} ongoing ${realMatches.length === 1 ? 'match' : 'matches'} · Real provider feed`
-              : showDemoFallback
-              ? 'Demo fallback active — no real live matches currently available'
+              ? `${realMatches.length} ongoing ${
+                  realMatches.length === 1 ? 'match' : 'matches'
+                } · Verified SportScore feed`
               : 'Checking live cricket feed'}
           </span>
         </div>
@@ -89,7 +124,7 @@ export function HomePage() {
             ))}
           </div>
         ) : feedError ? (
-          <div className="rounded-2xl border border-rose-500/30 bg-[#140e19] p-6">
+          <div className="stadium-glass rounded-2xl border border-rose-500/30 p-6">
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 text-rose-400" />
               <div className="space-y-1">
@@ -110,16 +145,8 @@ export function HomePage() {
               />
             ))}
           </div>
-        ) : showDemoFallback ? (
-          <LiveMatchPanel
-            match={demoState.activeMatch}
-            balls={demoState.balls}
-            loading={demoState.loading}
-            error={demoState.error}
-            lastUpdatedAt={demoState.lastUpdatedAt}
-          />
         ) : (
-          <div className="rounded-2xl border border-rose-500/30 bg-[#140e19] p-6">
+          <div className="stadium-glass rounded-2xl border border-rose-500/30 p-6">
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 text-rose-400" />
               <div className="space-y-1">
@@ -134,21 +161,20 @@ export function HomePage() {
         )}
       </section>
 
-      {/* Clearly Separated Simulated Broadcast Demo Banner */}
+      {/* Separately Accessible Simulated Broadcast Demo */}
       <section className="stadium-glass relative overflow-hidden rounded-3xl border border-emerald-400/30 p-6">
         <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="yellow">DEMO MODE · SIMULATED</Badge>
+              <Badge variant="yellow">DEMO_SIMULATOR</Badge>
               <Badge variant="green">1 Delivery / 3s</Badge>
             </div>
             <h2 className="text-xl font-black tracking-tight text-white">
               India vs England T20 — Broadcast Studio Demo
             </h2>
             <p className="max-w-2xl text-xs leading-relaxed text-slate-300">
-              Experience animated boundaries, wicket alerts, current over strips, Manhattan &amp;
-              worm charts, partnership tracking, and live ball-by-ball commentary. Completely
-              separate from real SportScore matches.
+              Separately accessible ball-by-ball broadcast simulation with boundary animations,
+              wicket alerts, Manhattan &amp; worm charts. Never mixed with real SportScore matches.
             </p>
           </div>
           <Link

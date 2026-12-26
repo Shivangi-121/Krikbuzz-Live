@@ -17,6 +17,7 @@ import { GroqResearchClient } from './modules/player-enrichment/groqResearch.cli
 import { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
 import type { WebResearchClient } from './modules/player-enrichment/researchClient.interface';
 import { BallSimulator } from './simulator/ballSimulator';
+import { SocketHub } from './websocket/socketHub';
 
 const groqClient = new GroqClient({
   apiKey: env.GROQ_API_KEY,
@@ -51,11 +52,14 @@ const playerResearchService = new PlayerResearchService({
 const aiCommentaryGenerator = new CommentaryGeneratorService(groqClient);
 const matchAssistantService = new MatchAssistantService(groqClient);
 
+let socketHub: SocketHub | null = null;
+
 const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
   onBallPersisted: (result) => {
+    socketHub?.broadcastDemoBall(env.SIMULATOR_MATCH_ID, result);
     // Asynchronous AI commentary generation — never blocks score persistence.
     aiCommentaryGenerator.enqueue({
       eventKey: `${env.SIMULATOR_MATCH_ID}:${result.ball.seq}`,
@@ -98,6 +102,9 @@ const cricketDataService = new CricketDataService({
   provider: cricketProvider,
   syncIntervalMs: env.CRICKET_SYNC_INTERVAL_MS,
   captainEnrichment: captainEnrichmentService,
+  onLiveMatchesUpdated: (payload) => {
+    socketHub?.broadcastLiveMatches(payload);
+  },
   persistToDatabase: false,
   demoHooks: {
     pause: async () => {
@@ -149,6 +156,7 @@ async function bootstrap(): Promise<void> {
     playerEnrichmentAdminToken: env.PLAYER_ENRICHMENT_ADMIN_TOKEN,
   });
   const server = http.createServer(app);
+  socketHub = new SocketHub(server, env.CLIENT_URL);
 
   server.listen(env.PORT, () => {
     console.log(
@@ -175,7 +183,11 @@ async function bootstrap(): Promise<void> {
     shuttingDown = true;
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
 
-    Promise.allSettled([cricketScheduler.stop(), simulator.stop()]).finally(() => {
+    Promise.allSettled([
+      cricketScheduler.stop(),
+      simulator.stop(),
+      socketHub ? socketHub.close() : Promise.resolve(),
+    ]).finally(() => {
       server.close(() => {
         console.log('HTTP server closed.');
         disconnectDatabase()

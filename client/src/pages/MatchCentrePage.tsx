@@ -8,14 +8,19 @@ import {
   MessageSquareText,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { StadiumAudioEngine } from '../audio/stadiumAudioEngine';
+import { AudioControlPanel } from '../components/broadcast/AudioControlPanel';
 import { PlayerAvatar } from '../components/players/PlayerAvatar';
 import { PlayingXI } from '../components/players/PlayingXI';
 import { TopPerformerCard } from '../components/players/TopPerformerCard';
 import { AskTheMatchPanel } from '../components/scoreboard/AskTheMatchPanel';
 import { CommentaryTimeline } from '../components/scoreboard/CommentaryTimeline';
 import { MatchHeader } from '../components/scoreboard/MatchHeader';
+import { Badge } from '../components/ui/Badge';
+import { useLiveSocket } from '../hooks/useLiveSocket';
+import { useAudioStore } from '../store/useAudioStore';
 import {
   fetchCricketCommentary,
   fetchCricketMatchDetail,
@@ -23,6 +28,7 @@ import {
   fetchPlayerEnrichment,
 } from '../services/cricketDataService';
 import type {
+  LiveMatchesApiResponse,
   NormalizedCommentary,
   NormalizedMatchDetail,
   NormalizedScorecard,
@@ -47,6 +53,67 @@ export function MatchCentrePage() {
   const [commentary, setCommentary] = useState<NormalizedCommentary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const audioPrefs = useAudioStore();
+  const sfxEngineRef = useRef<StadiumAudioEngine | null>(null);
+
+  useEffect(() => {
+    const sfx = new StadiumAudioEngine();
+    sfxEngineRef.current = sfx;
+    return () => {
+      sfx.dispose();
+      sfxEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    sfxEngineRef.current?.applySettings({
+      masterMuted: audioPrefs.masterMuted,
+      ambienceEnabled: audioPrefs.ambienceEnabled,
+      sfxEnabled: audioPrefs.sfxEnabled,
+      crowdVolume: audioPrefs.crowdVolume,
+      effectsVolume: audioPrefs.effectsVolume,
+    });
+  }, [
+    audioPrefs.masterMuted,
+    audioPrefs.ambienceEnabled,
+    audioPrefs.sfxEnabled,
+    audioPrefs.crowdVolume,
+    audioPrefs.effectsVolume,
+  ]);
+
+  const handleEnableAudio = async () => {
+    const unlocked = (await sfxEngineRef.current?.unlock()) ?? false;
+    audioPrefs.setAudioUnlocked(unlocked);
+  };
+
+  const handleRealtimeUpdate = useCallback(
+    (payload: LiveMatchesApiResponse) => {
+      if (!id) return;
+      const updated = payload.matches.find((m) => m.externalId === id);
+      if (!updated) return;
+      setMatch((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          status: updated.status,
+          statusText: updated.statusText,
+          currentInnings: updated.currentInnings,
+          score: updated.score,
+          wickets: updated.wickets,
+          overs: updated.overs,
+          runRate: updated.runRate,
+          innings: updated.innings,
+          lastSyncedAt: updated.lastSyncedAt,
+        };
+      });
+    },
+    [id]
+  );
+
+  const { socketState } = useLiveSocket({
+    matchId: id,
+    onLiveMatches: handleRealtimeUpdate,
+  });
 
   useEffect(() => {
     if (!id) return;
@@ -221,16 +288,43 @@ export function MatchCentrePage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-8 sm:px-6 lg:px-8">
-      <Link
-        to="/"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-emerald-300"
-      >
-        <ArrowLeft className="h-3.5 w-3.5" />
-        Back to Live Matches
-      </Link>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-400 transition hover:text-emerald-300"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Live Matches
+        </Link>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="green">LIVE_PROVIDER</Badge>
+          <Badge variant={socketState === 'connected' ? 'green' : 'yellow'}>
+            Socket: {socketState}
+          </Badge>
+        </div>
+      </div>
 
       {/* Broadcast Match Header with Captain Portraits */}
       <MatchHeader match={match} />
+
+      {/* Stadium Audio Controls (ambience only on real matches without delivery-level feed) */}
+      <AudioControlPanel
+        onEnableAudio={() => void handleEnableAudio()}
+        note={
+          commentary?.available
+            ? 'Verified delivery-level audio enabled.'
+            : 'Stadium ambience active when enabled. Delivery celebration horns/wickets are disabled on this match because SportScore does not supply verified ball-by-ball events.'
+        }
+      />
+
+      {/* Honest delivery-level availability notice */}
+      {(!commentary || !commentary.available) && (
+        <div className="stadium-glass rounded-xl border border-emerald-500/20 px-4 py-2.5 text-xs text-slate-300">
+          Verified live scores and scorecards are active from <strong className="text-white">{match.provider}</strong>.
+          Delivery-by-delivery ball events and commentary are currently unavailable from this provider — no simulated balls are mixed into this real match.
+        </div>
+      )}
 
       {/* Navigation Tabs */}
       <nav

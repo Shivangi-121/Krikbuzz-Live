@@ -24,6 +24,8 @@ export interface CricketDataServiceOptions {
   syncIntervalMs: number;
   demoHooks?: DemoSimulatorHooks;
   captainEnrichment?: CaptainEnrichmentService;
+  /** Optional callback fired after each sync cycle so Socket.IO can push updates. */
+  onLiveMatchesUpdated?: (payload: LiveMatchesApiResponse) => void;
   /** Set true only when PostgreSQL persistence should be attempted during sync. */
   persistToDatabase?: boolean;
 }
@@ -46,6 +48,9 @@ export class CricketDataService {
   private readonly syncIntervalMs: number;
   private readonly demoHooks: DemoSimulatorHooks | undefined;
   private readonly captainEnrichment: CaptainEnrichmentService | undefined;
+  private readonly onLiveMatchesUpdated:
+    | ((payload: LiveMatchesApiResponse) => void)
+    | undefined;
   private persistToDatabase: boolean;
 
   private providerStatus: ProviderConnectionStatus;
@@ -67,6 +72,7 @@ export class CricketDataService {
     this.syncIntervalMs = options.syncIntervalMs;
     this.demoHooks = options.demoHooks;
     this.captainEnrichment = options.captainEnrichment;
+    this.onLiveMatchesUpdated = options.onLiveMatchesUpdated;
     this.persistToDatabase = options.persistToDatabase ?? false;
 
     if (this.provider.isConfigured()) {
@@ -154,6 +160,8 @@ export class CricketDataService {
         this.demoFallbackActive = false;
       }
     }
+
+    this.onLiveMatchesUpdated?.(this.getLiveMatchesResponse());
   }
 
   private async persistMatchesSafely(matches: NormalizedLiveMatch[]): Promise<void> {
@@ -233,7 +241,11 @@ export class CricketDataService {
       source = 'error';
     }
 
+    const matchSource: LiveMatchesApiResponse['matchSource'] =
+      this.liveMatchesCache.length > 0 ? 'LIVE_PROVIDER' : 'DEMO_SIMULATOR';
+
     return {
+      matchSource,
       source,
       providerStatus: this.providerStatus,
       demoFallbackActive: this.demoFallbackActive,

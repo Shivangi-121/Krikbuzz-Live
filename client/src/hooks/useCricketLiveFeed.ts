@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   fetchCricketLiveMatches,
   fetchCricketStatus,
@@ -7,19 +7,22 @@ import type {
   CricketDataStatusDTO,
   LiveMatchesApiResponse,
 } from '../types/cricket';
+import { useLiveSocket, type SocketConnectionState } from './useLiveSocket';
 
-const FEED_POLL_INTERVAL_MS = 5000;
+const FALLBACK_POLL_INTERVAL_MS = 15000;
 
 export interface CricketLiveFeedState {
   status: CricketDataStatusDTO | null;
   liveFeed: LiveMatchesApiResponse | null;
   loading: boolean;
   error: string | null;
+  socketState: SocketConnectionState;
+  lastSeq: number;
 }
 
 /**
- * Polls the centralized backend endpoints (/api/cricket/status and /api/cricket/live-matches).
- * Never calls any external cricket provider directly from the browser.
+ * Fetches initial state via REST and receives real-time updates over Socket.IO.
+ * Keeps a light fallback REST status refresh so data freshness stays accurate even on proxy issues.
  */
 export function useCricketLiveFeed(): CricketLiveFeedState {
   const [status, setStatus] = useState<CricketDataStatusDTO | null>(null);
@@ -27,11 +30,34 @@ export function useCricketLiveFeed(): CricketLiveFeedState {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
+  const handleSocketLiveMatches = useCallback((payload: LiveMatchesApiResponse) => {
+    setLiveFeed(payload);
+    setError(null);
+    setLoading(false);
+    setStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            providerStatus: payload.providerStatus,
+            liveMatchCount: payload.matches.length,
+            demoFallbackActive: payload.demoFallbackActive,
+            isStale: payload.isStale,
+            lastSuccessfulSyncAt: payload.lastSuccessfulSyncAt,
+            errorMessage: payload.errorMessage,
+          }
+        : prev
+    );
+  }, []);
+
+  const { socketState, lastSeq } = useLiveSocket({
+    onLiveMatches: handleSocketLiveMatches,
+  });
+
   useEffect(() => {
     let cancelled = false;
     let timerId: number | null = null;
 
-    const poll = async (): Promise<void> => {
+    const refresh = async (): Promise<void> => {
       try {
         const [statusRes, liveRes] = await Promise.all([
           fetchCricketStatus(),
@@ -50,13 +76,13 @@ export function useCricketLiveFeed(): CricketLiveFeedState {
         if (!cancelled) {
           setLoading(false);
           timerId = window.setTimeout(() => {
-            void poll();
-          }, FEED_POLL_INTERVAL_MS);
+            void refresh();
+          }, FALLBACK_POLL_INTERVAL_MS);
         }
       }
     };
 
-    void poll();
+    void refresh();
 
     return () => {
       cancelled = true;
@@ -66,5 +92,5 @@ export function useCricketLiveFeed(): CricketLiveFeedState {
     };
   }, []);
 
-  return { status, liveFeed, loading, error };
+  return { status, liveFeed, loading, error, socketState, lastSeq };
 }
