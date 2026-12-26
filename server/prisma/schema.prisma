@@ -237,3 +237,14 @@ model CaptainEnrichmentCache {
   @@index([expiresAt])
   @@map("captain_enrichment_cache")
 }
+
+/// Persists the highest accepted monotonic fencing epoch per distributed leader key.
+/// Enforces stale-writer rejection transactionally inside PostgreSQL.
+model LeaderFence {
+  fenceKey  String   @id
+  epoch     BigInt   @default(0)
+  ownerId   String?
+  updatedAt DateTime @updatedAt
+
+  @@map("leader_fences")
+}

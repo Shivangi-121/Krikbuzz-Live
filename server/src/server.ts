@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import http from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase, prisma } from './config/database';
@@ -33,6 +34,8 @@ import { GeminiSearchClient } from './modules/player-enrichment/gemini.client';
 import { GroqResearchClient } from './modules/player-enrichment/groqResearch.client';
 import { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
 import type { WebResearchClient } from './modules/player-enrichment/researchClient.interface';
+import { AppError } from './middleware/errorHandler';
+import { assertAndAdvanceFence } from './utils/fencing';
 import { BallSimulator } from './simulator/ballSimulator';
 import {
   LeaderElector,
@@ -83,6 +86,10 @@ const simulator = new BallSimulator({
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
   canExecuteTick: () => !requireLeaderElection || Boolean(leaderElector?.leader),
+  getFencingContext: () => leaderElector?.getFencingContext() ?? null,
+  get requireFencing() {
+    return requireLeaderElection;
+  },
   onBallPersisted: (result) => {
     socketHub?.broadcastDemoBall(env.SIMULATOR_MATCH_ID, result);
     // Asynchronous AI commentary generation — never blocks score persistence.
@@ -219,12 +226,21 @@ async function bootstrap(): Promise<void> {
   requireLeaderElection =
     Boolean(env.REDIS_URL) || (env.REDIS_REQUIRED ?? env.NODE_ENV === 'production');
 
+  let unsubscribeRedisStatus: (() => void) | null = null;
   if (redisBundle) {
     const leaseStore = new RedisLeaderLeaseStore(redisBundle.commandClient);
     leaderElector = new LeaderElector({
       store: leaseStore,
       leaseKey: env.SIMULATOR_LEASE_KEY,
       ttlMs: env.SIMULATOR_LEASE_TTL_MS,
+      activateFence: async (fencing) => {
+        if (!dbConnected) {
+          throw new Error('Database unavailable for simulator fence activation');
+        }
+        await prisma.$transaction(async (tx) => {
+          await assertAndAdvanceFence(tx, fencing);
+        });
+      },
       onAcquire: async () => {
         if (dbConnected && env.SIMULATOR_ENABLED) {
           await simulator.start();
@@ -238,6 +254,14 @@ async function bootstrap(): Promise<void> {
       store: leaseStore,
       leaseKey: env.CRICKET_SYNC_LEASE_KEY,
       ttlMs: env.CRICKET_SYNC_LEASE_TTL_MS,
+      activateFence: async (fencing) => {
+        if (!dbConnected) {
+          throw new Error('Database unavailable for cricket-sync fence activation');
+        }
+        await prisma.$transaction(async (tx) => {
+          await assertAndAdvanceFence(tx, fencing);
+        });
+      },
       onAcquire: () => {
         cricketScheduler.start();
       },
@@ -245,12 +269,36 @@ async function bootstrap(): Promise<void> {
         await cricketScheduler.stop();
       },
     });
+
+    // Immediately revoke BOTH leadership leases on any Redis disconnect/error event.
+    // Reconnecting ('ready') never restores leadership without a fresh lease acquisition.
+    unsubscribeRedisStatus = redisBundle.onStatusChange((status) => {
+      if (status === 'error' || status === 'reconnecting') {
+        void leaderElector?.revokeImmediately(`redis_${status}`);
+        void cricketSyncLeaderElector?.revokeImmediately(`redis_${status}`);
+      }
+    });
   }
 
+  cricketDataService.setFencingProvider(
+    () => cricketSyncLeaderElector?.getFencingContext() ?? null,
+    requireLeaderElection
+  );
   cricketDataService.setDatabasePersistence(dbConnected);
   enrichmentCacheStore.setDbEnabled(dbConnected);
 
-  const jwtSecret = env.JWT_SECRET ?? 'dev-only-jwt-secret-change-in-production-min32';
+  let jwtSecret = env.JWT_SECRET;
+  if (!jwtSecret) {
+    if (env.NODE_ENV === 'production') {
+      console.error('[Security] JWT_SECRET is required in production. Exiting.');
+      process.exit(1);
+    }
+    // Generate an ephemeral CSPRNG secret for local dev only (never a hardcoded literal).
+    jwtSecret = randomBytes(32).toString('hex');
+    console.warn(
+      '[Security] JWT_SECRET is not set; using an ephemeral random secret (development only). Sessions will reset on restart.'
+    );
+  }
   // Production always uses PostgreSQL/Prisma repositories (never silent in-memory fallback).
   const authService = new AuthService(new PrismaUserRepository(prisma), jwtSecret);
   const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
@@ -273,8 +321,19 @@ const app = createApp({
     predictionService,
     chatService,
     onSimulateBall: async (matchId: string) => {
+      let fencing = undefined;
+      if (requireLeaderElection) {
+        fencing = leaderElector?.getFencingContext() ?? undefined;
+        if (!fencing) {
+          throw new AppError(
+            'Manual simulation requires active simulator leadership (fencing enforced)',
+            409
+          );
+        }
+      }
       const result = await recordBallForMatch(matchId, generateDeliveryOutcome, {
         maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
+        fencing,
       });
       if (result) {
         socketHub?.broadcastDemoBall(matchId, result);
@@ -336,6 +395,9 @@ const app = createApp({
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+
+    unsubscribeRedisStatus?.();
+    unsubscribeRedisStatus = null;
 
     Promise.allSettled([
       cricketSyncLeaderElector ? cricketSyncLeaderElector.stop() : Promise.resolve(),

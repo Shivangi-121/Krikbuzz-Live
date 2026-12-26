@@ -3,7 +3,14 @@ import { z } from 'zod';
 
 dotenv.config();
 
-const envSchema = z.object({
+const WEAK_SECRET_PATTERNS: ReadonlyArray<RegExp> = [
+  /dev-only/i,
+  /replace-with/i,
+  /change-me/i,
+  /^(.)\1+$/,
+];
+
+export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
 
@@ -96,9 +103,33 @@ const envSchema = z.object({
     .max(86400000)
     .default(60000), // 1 min base backoff on 429
   PLAYER_ENRICHMENT_ADMIN_TOKEN: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production') {
+    if (!data.JWT_SECRET || data.JWT_SECRET.trim().length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET is required in production and must be at least 32 characters',
+      });
+      return;
+    }
+
+    const trimmed = data.JWT_SECRET.trim();
+    if (WEAK_SECRET_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET is too weak or uses a placeholder value in production',
+      });
+    }
+  }
 });
 
-const parsed = envSchema.safeParse(process.env);
+export function parseEnvConfig(rawEnv: NodeJS.ProcessEnv) {
+  return envSchema.safeParse(rawEnv);
+}
+
+const parsed = parseEnvConfig(process.env);
 
 if (!parsed.success) {
   console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);

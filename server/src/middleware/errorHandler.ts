@@ -16,6 +16,42 @@ export class AppError extends Error {
   }
 }
 
+export interface ErrorResponseBody {
+  status: 'error';
+  message: string;
+  stack?: string;
+}
+
+/**
+ * Builds the safe HTTP error payload for the given environment.
+ * - Operational AppErrors preserve their explicit status code and message.
+ * - Unexpected internal errors in production always return generic "Internal server error"
+ *   without stack traces or internal diagnostic details.
+ */
+export function buildErrorResponse(
+  err: Error | AppError,
+  nodeEnv: string = env.NODE_ENV
+): { statusCode: number; body: ErrorResponseBody } {
+  const isOperationalAppError = err instanceof AppError && err.isOperational;
+  const statusCode = err instanceof AppError ? err.statusCode : 500;
+  const isProduction = nodeEnv === 'production';
+
+  const message = isOperationalAppError
+    ? err.message || 'Request failed'
+    : isProduction
+      ? 'Internal server error'
+      : err.message || 'Internal server error';
+
+  return {
+    statusCode,
+    body: {
+      status: 'error',
+      message,
+      ...(nodeEnv === 'development' && { stack: err.stack }),
+    },
+  };
+}
+
 /**
  * Fallback handler for unmatched routes.
  */
@@ -32,16 +68,12 @@ export function errorHandler(
   res: Response,
   _next: NextFunction
 ): void {
-  const statusCode = err instanceof AppError ? err.statusCode : 500;
-  const message = err.message || 'Internal server error';
+  const { statusCode, body } = buildErrorResponse(err);
 
   if (env.NODE_ENV !== 'test') {
-    console.error(`[Error ${statusCode}]:`, err);
+    // Log error name/message server-side without dumping request headers or credentials.
+    console.error(`[Error ${statusCode}] ${err.name}: ${err.message}`);
   }
 
-  res.status(statusCode).json({
-    status: 'error',
-    message,
-    ...(env.NODE_ENV === 'development' && { stack: err.stack }),
-  });
+  res.status(statusCode).json(body);
 }

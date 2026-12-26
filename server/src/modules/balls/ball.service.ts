@@ -1,6 +1,7 @@
 import { MatchStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
+import { assertAndAdvanceFence, type FencingContext } from '../../utils/fencing';
 import {
   applyDeliveryToInnings,
   DEFAULT_MAX_LEGAL_BALLS,
@@ -48,6 +49,8 @@ export interface PersistedBallResult {
 
 export interface RecordBallOptions {
   maxLegalBalls?: number;
+  /** Optional distributed fencing epoch enforced transactionally inside PostgreSQL. */
+  fencing?: FencingContext;
 }
 
 /**
@@ -67,6 +70,10 @@ export async function recordBallForMatch(
   const maxLegalBalls = options.maxLegalBalls ?? DEFAULT_MAX_LEGAL_BALLS;
 
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
+    if (options.fencing) {
+      await assertAndAdvanceFence(tx, options.fencing);
+    }
+
     const lockedRows = await tx.$queryRaw<LockedMatchRow[]>`
       SELECT "id", "status", "teamA", "teamB", "currentInnings"
       FROM "matches"

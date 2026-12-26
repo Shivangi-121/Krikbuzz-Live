@@ -1,6 +1,11 @@
 import { MatchSource, MatchStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
+import {
+  assertAndAdvanceFence,
+  StaleLeaderError,
+  type FencingContext,
+} from '../../utils/fencing';
 import type { CaptainEnrichmentService } from './captainEnrichment.service';
 import type {
   CricketDataStatusDTO,
@@ -28,6 +33,10 @@ export interface CricketDataServiceOptions {
   onLiveMatchesUpdated?: (payload: LiveMatchesApiResponse) => void;
   /** Set true only when PostgreSQL persistence should be attempted during sync. */
   persistToDatabase?: boolean;
+  /** Returns the current fencing epoch for leader-validated match persistence. */
+  getFencingContext?: () => FencingContext | null;
+  /** When true, refuses unfenced database writes when no fencing context is present. */
+  requireFencing?: boolean;
 }
 
 /**
@@ -52,6 +61,8 @@ export class CricketDataService {
     | ((payload: LiveMatchesApiResponse) => void)
     | undefined;
   private persistToDatabase: boolean;
+  private getFencingContext: (() => FencingContext | null) | undefined;
+  private requireFencing: boolean;
 
   private providerStatus: ProviderConnectionStatus;
   private lastSuccessfulSyncAt: string | null = null;
@@ -74,6 +85,8 @@ export class CricketDataService {
     this.captainEnrichment = options.captainEnrichment;
     this.onLiveMatchesUpdated = options.onLiveMatchesUpdated;
     this.persistToDatabase = options.persistToDatabase ?? false;
+    this.getFencingContext = options.getFencingContext;
+    this.requireFencing = options.requireFencing ?? false;
 
     if (this.provider.isConfigured()) {
       this.providerStatus = 'HEALTHY';
@@ -88,6 +101,14 @@ export class CricketDataService {
 
   public setDatabasePersistence(enabled: boolean): void {
     this.persistToDatabase = enabled;
+  }
+
+  public setFencingProvider(
+    getFencingContext: (() => FencingContext | null) | undefined,
+    requireFencing: boolean
+  ): void {
+    this.getFencingContext = getFencingContext;
+    this.requireFencing = requireFencing;
   }
 
   /**
@@ -135,7 +156,17 @@ export class CricketDataService {
         await this.demoHooks?.pause();
 
         if (this.persistToDatabase) {
-          await this.persistMatchesSafely(onlyLive);
+          const fencing = this.getFencingContext?.() ?? null;
+          if (this.requireFencing && !fencing) {
+            console.warn(
+              '[CricketData] Fencing context unavailable; refusing unfenced match persistence.'
+            );
+            return;
+          }
+          const committed = await this.persistMatchesSafely(onlyLive, fencing ?? undefined);
+          if (!committed) {
+            return;
+          }
         }
       } else {
         // Provider succeeded with zero currently live matches -> allow demo fallback.
@@ -164,51 +195,76 @@ export class CricketDataService {
     this.onLiveMatchesUpdated?.(this.getLiveMatchesResponse());
   }
 
-  private async persistMatchesSafely(matches: NormalizedLiveMatch[]): Promise<void> {
-    for (const match of matches) {
-      try {
-        await prisma.match.upsert({
-          where: {
-            provider_externalId: {
+  /**
+   * Persists normalized live matches atomically inside PostgreSQL.
+   * When `fencing` is provided, rejects stale leaders transactionally before upserting.
+   * Returns false if rejected as a stale leader so callers do not broadcast stale data.
+   */
+  public async persistMatchesSafely(
+    matches: NormalizedLiveMatch[],
+    fencing?: FencingContext
+  ): Promise<boolean> {
+    if (this.requireFencing && !fencing) {
+      console.warn(
+        '[CricketData] Fencing context missing; refusing unfenced provider snapshot write.'
+      );
+      return false;
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        if (fencing) {
+          await assertAndAdvanceFence(tx, fencing);
+        }
+
+        for (const match of matches) {
+          await tx.match.upsert({
+            where: {
+              provider_externalId: {
+                provider: match.provider,
+                externalId: match.externalId,
+              },
+            },
+            create: {
+              title: match.title,
+              teamA: match.teamA.name,
+              teamB: match.teamB.name,
+              status: MatchStatus.LIVE,
+              venue: match.venue ?? 'TBD',
+              currentInnings: match.currentInnings,
+              source: MatchSource.PROVIDER,
               provider: match.provider,
               externalId: match.externalId,
+              tournament: match.tournament,
+              format: match.format,
+              statusText: match.statusText,
+              lastSyncedAt: new Date(match.lastSyncedAt),
             },
-          },
-          create: {
-            title: match.title,
-            teamA: match.teamA.name,
-            teamB: match.teamB.name,
-            status: MatchStatus.LIVE,
-            venue: match.venue ?? 'TBD',
-            currentInnings: match.currentInnings,
-            source: MatchSource.PROVIDER,
-            provider: match.provider,
-            externalId: match.externalId,
-            tournament: match.tournament,
-            format: match.format,
-            statusText: match.statusText,
-            lastSyncedAt: new Date(match.lastSyncedAt),
-          },
-          update: {
-            title: match.title,
-            teamA: match.teamA.name,
-            teamB: match.teamB.name,
-            status: MatchStatus.LIVE,
-            venue: match.venue ?? 'TBD',
-            currentInnings: match.currentInnings,
-            tournament: match.tournament,
-            format: match.format,
-            statusText: match.statusText,
-            lastSyncedAt: new Date(match.lastSyncedAt),
-          },
-        });
-      } catch (error) {
-        const reason =
-          error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : String(error);
-        console.warn(
-          `[CricketData] Skipped DB upsert for ${match.provider}:${match.externalId}: ${reason}`
-        );
+            update: {
+              title: match.title,
+              teamA: match.teamA.name,
+              teamB: match.teamB.name,
+              status: MatchStatus.LIVE,
+              venue: match.venue ?? 'TBD',
+              currentInnings: match.currentInnings,
+              tournament: match.tournament,
+              format: match.format,
+              statusText: match.statusText,
+              lastSyncedAt: new Date(match.lastSyncedAt),
+            },
+          });
+        }
+      });
+      return true;
+    } catch (error) {
+      if (error instanceof StaleLeaderError) {
+        console.warn(`[CricketData] ${error.message}. Snapshot discarded.`);
+        return false;
       }
+      const reason =
+        error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : String(error);
+      console.warn(`[CricketData] Skipped fenced DB snapshot upsert: ${reason}`);
+      return true;
     }
   }
 

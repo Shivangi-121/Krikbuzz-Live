@@ -5,6 +5,7 @@ import {
   type PersistedBallResult,
 } from '../modules/balls/ball.service';
 import { formatOvers } from '../modules/balls/scoring.engine';
+import { StaleLeaderError, type FencingContext } from '../utils/fencing';
 import { generateDeliveryOutcome } from './outcomeGenerator';
 
 export interface BallSimulatorConfig {
@@ -21,6 +22,13 @@ export interface BallSimulatorConfig {
    * Returning false stops the simulator immediately (fail-closed).
    */
   canExecuteTick?: () => boolean;
+  /**
+   * Returns the current leader fencing context when distributed leadership is active.
+   * Passed into `recordBallForMatch` for transactional PostgreSQL validation.
+   */
+  getFencingContext?: () => FencingContext | null;
+  /** When true, refuses to perform an unfenced write if no fencing context is available. */
+  requireFencing?: boolean;
 }
 
 /**
@@ -130,9 +138,19 @@ export class BallSimulator {
       return;
     }
 
+    const fencing = this.config.getFencingContext?.() ?? null;
+    if (this.config.requireFencing && !fencing) {
+      console.warn(
+        `[Simulator] Fencing context unavailable for match "${this.config.matchId}". Refusing unfenced write.`
+      );
+      this.isRunning = false;
+      return;
+    }
+
     try {
       const result = await recordBallForMatch(this.config.matchId, generateDeliveryOutcome, {
         maxLegalBalls: this.config.maxLegalBalls,
+        fencing: fencing ?? undefined,
       });
 
       if (result === null) {
@@ -159,6 +177,11 @@ export class BallSimulator {
         this.isRunning = false;
       }
     } catch (error) {
+      if (error instanceof StaleLeaderError) {
+        console.warn(`[Simulator] ${error.message}. Stopping loop immediately.`);
+        this.isRunning = false;
+        return;
+      }
       const reason =
         error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : String(error);
       console.error(`[Simulator] Failed to persist ball: ${reason}`);

@@ -1,8 +1,19 @@
+import { createHash, timingSafeEqual } from 'crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
 import type { CricketDataService } from '../cricket-data/cricketData.service';
 import type { PlayerResearchService } from './playerResearch.service';
+
+/**
+ * Constant-time token comparison using fixed-length SHA-256 digests.
+ * Safe for unequal token lengths and does not leak expected token length.
+ */
+export function safeTokenEquals(provided: string, expected: string): boolean {
+  const providedDigest = createHash('sha256').update(provided, 'utf8').digest();
+  const expectedDigest = createHash('sha256').update(expected, 'utf8').digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
 
 const matchIdParamSchema = z.object({
   id: z.string().trim().min(1, 'Match ID is required'),
@@ -39,15 +50,17 @@ export function createPlayerEnrichmentRouter(options: PlayerEnrichmentRouterOpti
   const rateLimitRefresh = createRefreshRateLimiter();
 
   const requireAdmin = (req: Request, _res: Response, next: NextFunction): void => {
-    if (!options.adminToken) {
+    const expectedToken = options.adminToken?.trim();
+    if (!expectedToken) {
       next(new AppError('Admin refresh token is not configured on the server', 503));
       return;
     }
-    const headerToken =
+    const headerToken = (
       req.header('x-admin-token') ??
-      req.header('authorization')?.replace(/^Bearer\s+/i, '');
+      req.header('authorization')?.replace(/^Bearer\s+/i, '')
+    )?.trim();
 
-    if (!headerToken || headerToken !== options.adminToken) {
+    if (!headerToken || !safeTokenEquals(headerToken, expectedToken)) {
       next(new AppError('Unauthorized: valid admin token required to refresh enrichment', 401));
       return;
     }

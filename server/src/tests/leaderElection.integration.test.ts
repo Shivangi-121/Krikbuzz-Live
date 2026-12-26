@@ -69,11 +69,14 @@ describe('Redis Leader Election Integration Tests', () => {
 
   after(async () => {
     await bundleA?.commandClient.del(leaseKey).catch(() => undefined);
+    await bundleA?.commandClient.del(`${leaseKey}:epoch`).catch(() => undefined);
+    await bundleA?.commandClient.del(`${leaseKey}:expiry`).catch(() => undefined);
+    await bundleA?.commandClient.del(`${leaseKey}:expiry:epoch`).catch(() => undefined);
     await bundleA?.close();
     await bundleB?.close();
   });
 
-  it('elects exactly one leader across two real Redis instances', async () => {
+  it('elects exactly one leader with strictly increasing epochs across two real Redis instances', async () => {
     assert.ok(bundleA && bundleB);
     const storeA = new RedisLeaderLeaseStore(bundleA.commandClient);
     const storeB = new RedisLeaderLeaseStore(bundleB.commandClient);
@@ -100,6 +103,8 @@ describe('Redis Leader Election Integration Tests', () => {
 
     const loser = aWon ? electorB : electorA;
     const winner = aWon ? electorA : electorB;
+    const firstEpoch = winner.epoch;
+    assert.ok(firstEpoch !== null && firstEpoch >= 1);
 
     // Non-owner cannot renew or release the winner's lease.
     const loserStore = aWon ? storeB : storeA;
@@ -111,8 +116,9 @@ describe('Redis Leader Election Integration Tests', () => {
     assert.equal(await winnerStore.renew(leaseKey, winner.id, 3000), true);
     await winner.stop();
 
-    // Standby acquires immediately after graceful release.
+    // Standby acquires immediately after graceful release with a STRICTLY HIGHER epoch.
     assert.equal(await loser.tickOnce(), true);
+    assert.ok(loser.epoch !== null && loser.epoch > firstEpoch);
     await loser.stop();
   });
 

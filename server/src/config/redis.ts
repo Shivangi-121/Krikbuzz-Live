@@ -1,12 +1,16 @@
 import { createClient, type RedisClientType } from 'redis';
 
 export type ManagedRedisClient = RedisClientType;
+export type RedisStatus = 'ready' | 'reconnecting' | 'error';
+export type RedisStatusListener = (status: RedisStatus) => void;
 
 export interface RedisConnectionBundle {
   commandClient: ManagedRedisClient;
   pubClient: ManagedRedisClient;
   subClient: ManagedRedisClient;
   ping: () => Promise<{ ok: boolean; latencyMs: number }>;
+  /** Subscribe to Redis connection lifecycle changes; returns an unsubscribe function. */
+  onStatusChange: (listener: RedisStatusListener) => () => void;
   close: () => Promise<void>;
 }
 
@@ -45,6 +49,7 @@ function makeReconnectStrategy(maxRetries?: number) {
  * Opens the Redis command, pub, and sub clients needed for:
  * - Distributed Socket.IO adapter (`@socket.io/redis-adapter`)
  * - Atomic Lua-based chat rate limiting
+ * - Atomic Lua-based leader election with monotonic fencing epochs
  *
  * Callers decide whether failure is fatal (production / REDIS_REQUIRED=true).
  */
@@ -54,10 +59,24 @@ export async function connectRedisBundle(
     label?: string;
     maxRetries?: number;
     connectTimeoutMs?: number;
-    onStatusChange?: (status: 'ready' | 'reconnecting' | 'error') => void;
+    onStatusChange?: RedisStatusListener;
   } = {}
 ): Promise<RedisConnectionBundle> {
   const label = options.label ?? 'Redis';
+  const listeners = new Set<RedisStatusListener>();
+  if (options.onStatusChange) {
+    listeners.add(options.onStatusChange);
+  }
+
+  const emitStatus = (status: RedisStatus): void => {
+    for (const listener of listeners) {
+      try {
+        listener(status);
+      } catch {
+        // Never allow a listener error to break Redis event handling.
+      }
+    }
+  };
 
   const commandClient = createClient({
     url: redisUrl,
@@ -73,14 +92,14 @@ export async function connectRedisBundle(
   const attachListeners = (client: ManagedRedisClient, role: string): void => {
     client.on('error', (err: unknown) => {
       console.error(`[${label}:${role}] Error: ${sanitizeRedisError(err)}`);
-      options.onStatusChange?.('error');
+      emitStatus('error');
     });
     client.on('reconnecting', () => {
       console.warn(`[${label}:${role}] Reconnecting...`);
-      options.onStatusChange?.('reconnecting');
+      emitStatus('reconnecting');
     });
     client.on('ready', () => {
-      options.onStatusChange?.('ready');
+      emitStatus('ready');
     });
   };
 
@@ -89,6 +108,13 @@ export async function connectRedisBundle(
   attachListeners(subClient, 'sub');
 
   await Promise.all([commandClient.connect(), pubClient.connect(), subClient.connect()]);
+
+  const onStatusChange = (listener: RedisStatusListener): (() => void) => {
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  };
 
   const ping = async (): Promise<{ ok: boolean; latencyMs: number }> => {
     const started = Date.now();
@@ -101,6 +127,7 @@ export async function connectRedisBundle(
   };
 
   const close = async (): Promise<void> => {
+    listeners.clear();
     const closeOne = async (client: ManagedRedisClient): Promise<void> => {
       if (!client.isOpen) return;
       try {
@@ -116,5 +143,5 @@ export async function connectRedisBundle(
     ]);
   };
 
-  return { commandClient, pubClient, subClient, ping, close };
+  return { commandClient, pubClient, subClient, ping, onStatusChange, close };
 }

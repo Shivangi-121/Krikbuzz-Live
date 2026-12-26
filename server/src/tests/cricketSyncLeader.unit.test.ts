@@ -67,6 +67,11 @@ describe('CricketDataScheduler distributed leader election (unit)', () => {
         if (redisDown) throw new Error('Redis disconnected');
         return baseStore.tryAcquire(k, o, t);
       },
+      tryAcquireWithEpoch: async (k, o, t) => {
+        if (redisDown) throw new Error('Redis disconnected');
+        return baseStore.tryAcquireWithEpoch(k, o, t);
+      },
+      fastForwardEpoch: (k, m) => baseStore.fastForwardEpoch(k, m),
       renew: async (k, o, t) => {
         if (redisDown) throw new Error('Redis disconnected');
         return baseStore.renew(k, o, t);

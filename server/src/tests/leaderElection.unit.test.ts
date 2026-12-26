@@ -107,6 +107,8 @@ describe('LeaderElector unit tests', () => {
 
     const flakyStore: LeaderLeaseStore = {
       tryAcquire: (k, o, t) => baseStore.tryAcquire(k, o, t),
+      tryAcquireWithEpoch: (k, o, t) => baseStore.tryAcquireWithEpoch(k, o, t),
+      fastForwardEpoch: (k, m) => baseStore.fastForwardEpoch(k, m),
       renew: async (k, o, t) => {
         if (shouldFail) throw new Error('Redis connection lost');
         return baseStore.renew(k, o, t);
