@@ -92,8 +92,16 @@ const lineupSchema = z
   .object({
     id: z.number(),
     fullname: z.string().optional(),
+    image_path: z.string().nullable().optional(),
     position: z.object({ name: z.string().optional() }).passthrough().nullable().optional(),
-    lineup: z.object({ team_id: z.number().optional() }).passthrough().nullable().optional(),
+    lineup: z
+      .object({
+        team_id: z.number().optional(),
+        captain: z.boolean().nullable().optional(),
+      })
+      .passthrough()
+      .nullable()
+      .optional(),
   })
   .passthrough();
 
@@ -229,17 +237,35 @@ export function mapSportmonksFixtureToLiveMatch(
 ): NormalizedLiveMatch {
   const localName = fixture.localteam?.name ?? 'TBD';
   const visitorName = fixture.visitorteam?.name ?? 'TBD';
+  const findVerifiedCaptain = (teamId: string) => {
+    const entry = (fixture.lineup ?? []).find(
+      (player) =>
+        String(player.lineup?.team_id ?? '') === teamId && player.lineup?.captain === true
+    );
+    if (!entry || !entry.fullname) return null;
+    return {
+      id: String(entry.id),
+      name: entry.fullname,
+      imageUrl: entry.image_path ?? null,
+      role: 'Captain' as const,
+    };
+  };
+
+  const localId = String(fixture.localteam?.id ?? 'local');
+  const visitorId = String(fixture.visitorteam?.id ?? 'visitor');
   const teamA = {
-    id: String(fixture.localteam?.id ?? 'local'),
+    id: localId,
     name: localName,
     code: makeTeamCode(localName, fixture.localteam?.code),
     logoUrl: fixture.localteam?.image_path ?? null,
+    captain: findVerifiedCaptain(localId),
   };
   const teamB = {
-    id: String(fixture.visitorteam?.id ?? 'visitor'),
+    id: visitorId,
     name: visitorName,
     code: makeTeamCode(visitorName, fixture.visitorteam?.code),
     logoUrl: fixture.visitorteam?.image_path ?? null,
+    captain: findVerifiedCaptain(visitorId),
   };
 
   const runsList = [...(fixture.runs ?? [])].sort((a, b) => a.inning - b.inning);

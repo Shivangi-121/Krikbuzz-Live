@@ -1,6 +1,7 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MainLayout } from './components/layout/MainLayout';
 import { useBackendHealth } from './hooks/useBackendHealth';
+import { DemoBroadcastPage } from './pages/DemoBroadcastPage';
 import { HomePage } from './pages/HomePage';
 import { MatchCentrePage } from './pages/MatchCentrePage';
 import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
@@ -14,16 +15,8 @@ export function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/matches/:id" element={<MatchCentrePage />} />
-          <Route
-            path="/matches"
-            element={
-              <SectionPlaceholderPage
-                title="Matches"
-                description="Full live match schedules, real-time ball-by-ball commentary, and interactive scorecards."
-                milestoneNote="Scheduled for upcoming phases alongside PostgreSQL persistence, match simulation, and WebSocket broadcasting."
-              />
-            }
-          />
+          <Route path="/demo-broadcast" element={<DemoBroadcastPage />} />
+          <Route path="/matches" element={<DemoBroadcastPage />} />
           <Route
             path="/leaderboard"
             element={

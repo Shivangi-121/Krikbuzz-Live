@@ -8,10 +8,14 @@ import type { MatchAssistantService } from './modules/ai/matchAssistant.service'
 import { createCricketDataRouter } from './modules/cricket-data/cricketData.routes';
 import type { CricketDataService } from './modules/cricket-data/cricketData.service';
 import { matchRouter } from './modules/matches/match.routes';
+import { createPlayerEnrichmentRouter } from './modules/player-enrichment/playerEnrichment.routes';
+import type { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
 
 export interface CreateAppOptions {
   cricketDataService?: CricketDataService;
   matchAssistantService?: MatchAssistantService;
+  playerResearchService?: PlayerResearchService;
+  playerEnrichmentAdminToken?: string;
 }
 
 /**
@@ -51,6 +55,17 @@ export function createApp(options: CreateAppOptions = {}): Application {
       app.use(
         '/api/cricket/matches/:id/ask',
         createAskTheMatchRouter(options.cricketDataService, options.matchAssistantService)
+      );
+    }
+
+    if (options.playerResearchService) {
+      app.use(
+        '/api/cricket/matches/:id/player-enrichment',
+        createPlayerEnrichmentRouter({
+          cricketDataService: options.cricketDataService,
+          playerResearchService: options.playerResearchService,
+          adminToken: options.playerEnrichmentAdminToken,
+        })
       );
     }
   }

@@ -14,16 +14,16 @@ export function HeroLiveMatch({ match, isStale = false }: HeroLiveMatchProps) {
   const teamBInnings = match.innings.find((i) => i.teamId === match.teamB.id);
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-emerald-500/30 bg-gradient-to-br from-[#0e1c36] via-[#0a1324] to-[#060b16] p-6 shadow-2xl sm:p-8">
-      <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -left-24 h-72 w-72 rounded-full bg-yellow-400/10 blur-3xl" />
-      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-lime-300 to-yellow-400" />
+    <div className="stadium-glass-hero relative overflow-hidden rounded-3xl p-6 sm:p-8">
+      <div className="pointer-events-none absolute -right-20 -top-20 h-64 w-64 rounded-full bg-emerald-400/15 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 -left-20 h-64 w-64 rounded-full bg-green-500/12 blur-3xl" />
+      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-green-300 to-emerald-500" />
 
       {/* Top Meta Row */}
       <div className="relative flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="yellow">
-            <span className="h-2 w-2 rounded-full bg-lime-300 motion-safe:animate-pulse" />
+          <Badge variant="green">
+            <span className="h-2 w-2 rounded-full bg-emerald-300 shadow-[0_0_8px_rgba(110,231,183,0.95)] motion-safe:animate-pulse" />
             LIVE NOW
           </Badge>
           {isStale && <Badge variant="red">STALE DATA</Badge>}
@@ -49,7 +49,7 @@ export function HeroLiveMatch({ match, isStale = false }: HeroLiveMatchProps) {
         ].map(({ team, innings }) => (
           <div
             key={team.id}
-            className="flex items-center justify-between gap-4 rounded-2xl border border-slate-700/60 bg-slate-900/60 p-4 backdrop-blur-sm"
+            className="stadium-score-well flex items-center justify-between gap-4 rounded-2xl p-4"
           >
             <div className="flex min-w-0 items-center gap-3.5">
               <TeamLogo name={team.name} code={team.code} logoUrl={team.logoUrl} size="lg" />

@@ -1,4 +1,4 @@
-import { AlertCircle, Bot, Flame, Trophy, Tv } from 'lucide-react';
+import { AlertCircle, ArrowRight, Bot, Flame, Play, Trophy, Tv } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { DataFreshnessBar } from '../components/scoreboard/DataFreshnessBar';
 import { HeroLiveMatch } from '../components/scoreboard/HeroLiveMatch';
@@ -62,7 +62,7 @@ export function HomePage() {
       <section aria-labelledby="live-matches-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-lime-400 shadow-[0_0_10px_rgba(163,230,53,0.9)] motion-safe:animate-pulse" />
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_12px_rgba(74,222,128,0.95)] motion-safe:animate-pulse" />
             <h2
               id="live-matches-heading"
               className="text-lg font-extrabold tracking-wide text-white uppercase sm:text-xl"
@@ -134,6 +134,34 @@ export function HomePage() {
         )}
       </section>
 
+      {/* Clearly Separated Simulated Broadcast Demo Banner */}
+      <section className="stadium-glass relative overflow-hidden rounded-3xl border border-emerald-400/30 p-6">
+        <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="yellow">DEMO MODE · SIMULATED</Badge>
+              <Badge variant="green">1 Delivery / 3s</Badge>
+            </div>
+            <h2 className="text-xl font-black tracking-tight text-white">
+              India vs England T20 — Broadcast Studio Demo
+            </h2>
+            <p className="max-w-2xl text-xs leading-relaxed text-slate-300">
+              Experience animated boundaries, wicket alerts, current over strips, Manhattan &amp;
+              worm charts, partnership tracking, and live ball-by-ball commentary. Completely
+              separate from real SportScore matches.
+            </p>
+          </div>
+          <Link
+            to="/demo-broadcast"
+            className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-lg shadow-emerald-500/25 transition hover:bg-emerald-400"
+          >
+            <Play className="h-4 w-4 fill-current" />
+            Watch Demo Broadcast
+            <ArrowRight className="h-4 w-4" />
+          </Link>
+        </div>
+      </section>
+
       {/* Platform Modules Grid */}
       <section className="space-y-4">
         <div className="flex items-center justify-between">
@@ -149,7 +177,7 @@ export function HomePage() {
               <Link
                 key={pillar.to}
                 to={pillar.to}
-                className="group flex flex-col gap-3 rounded-2xl border border-slate-800/90 bg-[#0b1324]/85 p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/40 hover:bg-[#0f1a31]"
+                className="stadium-glass group flex flex-col gap-3 rounded-2xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/50"
               >
                 <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-800/90 text-emerald-400 transition-colors group-hover:bg-emerald-500/15 group-hover:text-emerald-300">
                   <Icon className="h-5 w-5" />

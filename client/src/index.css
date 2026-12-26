@@ -6,19 +6,172 @@
 }
 
 @layer base {
+  html,
   body {
     font-family: var(--font-sans);
-    background-color: #060b16;
-    color: #f1f5f9;
+    background-color: #030a07;
+    color: #f8fafc;
+    min-height: 100%;
   }
 }
 
-/* Subtle broadcast grid background */
-.bg-stadium-grid {
-  background-image:
-    radial-gradient(circle at 18% 12%, rgba(16, 185, 129, 0.12), transparent 38%),
-    radial-gradient(circle at 82% 8%, rgba(250, 204, 21, 0.08), transparent 34%),
-    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+/* ─── Layer 1: Full-Viewport Cinematic Stadium Atmosphere ─── */
+.stadium-viewport {
+  position: relative;
+  min-height: 100vh;
+  isolation: isolate;
+}
+
+.stadium-bg-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background-color: #030a07;
+  background-image: url("/images/stadium-bg.jpg");
+  background-size: cover;
+  background-position: center 35%;
+  background-repeat: no-repeat;
+  transform: translateZ(0);
+}
+
+.stadium-overlay-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    /* Subtle floodlight glow from upper stadium rim */
+    radial-gradient(ellipse 75% 40% at 50% 0%, rgba(74, 222, 128, 0.14), transparent 65%),
+    /* Edge vignette for depth */
+    radial-gradient(ellipse 90% 85% at 50% 45%, rgba(3, 12, 8, 0.30) 0%, rgba(2, 8, 6, 0.84) 72%, rgba(1, 5, 4, 0.96) 100%),
+    /* Vertical atmospheric dark-green readability wash */
+    linear-gradient(180deg, rgba(2, 9, 6, 0.72) 0%, rgba(3, 14, 9, 0.56) 45%, rgba(2, 8, 5, 0.88) 100%);
+}
+
+/* ─── Layer 2: Glassmorphism Surface Panels ─── */
+.stadium-nav {
+  background: rgba(3, 12, 8, 0.68);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(74, 222, 128, 0.14);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+}
+
+.stadium-glass {
+  background: linear-gradient(
+    145deg,
+    rgba(6, 22, 15, 0.68) 0%,
+    rgba(3, 12, 9, 0.78) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(74, 222, 128, 0.18);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+}
+
+.stadium-glass-hero {
+  background: linear-gradient(
+    135deg,
+    rgba(7, 26, 17, 0.70) 0%,
+    rgba(4, 16, 11, 0.76) 52%,
+    rgba(2, 10, 7, 0.84) 100%
+  );
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(74, 222, 128, 0.28);
+  box-shadow:
+    0 20px 60px rgba(0, 0, 0, 0.50),
+    0 0 40px rgba(16, 185, 129, 0.08);
+}
+
+.stadium-score-well {
+  background: rgba(2, 10, 7, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.stadium-footer {
+  background: rgba(2, 8, 5, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border-top: 1px solid rgba(74, 222, 128, 0.12);
+}
+
+/* ─── Restrained Broadcast Animations ─── */
+@keyframes floodlightPulse {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes broadcastPop {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(0) scale(1.03);
+  }
+  82% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+}
+
+@keyframes scoreBump {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.08);
+    color: #6ee7b7;
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ballSlideIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.85);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.floodlight-glow {
+  animation: floodlightPulse 4.5s ease-in-out infinite;
+}
+
+.animate-broadcast-pop {
+  animation: broadcastPop 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-score-bump {
+  animation: scoreBump 0.55s ease-out;
+}
+
+.animate-ball-in {
+  animation: ballSlideIn 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floodlight-glow,
+  .animate-broadcast-pop,
+  .animate-score-bump,
+  .animate-ball-in {
+    animation: none !important;
+  }
 }

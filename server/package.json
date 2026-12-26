@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test src/modules/balls/scoring.engine.test.ts src/simulator/outcomeGenerator.test.ts src/modules/cricket-data/cricketData.service.test.ts src/modules/cricket-data/providers/sportscore.provider.test.ts src/modules/cricket-data/commentary/matchMatcher.test.ts src/modules/ai/ai.service.test.ts",
+    "test": "tsx --test src/modules/balls/scoring.engine.test.ts src/simulator/outcomeGenerator.test.ts src/modules/cricket-data/cricketData.service.test.ts src/modules/cricket-data/providers/sportscore.provider.test.ts src/modules/cricket-data/commentary/matchMatcher.test.ts src/modules/cricket-data/captainEnrichment.service.test.ts src/modules/cricket-data/evaluation/sportmonksEval.test.ts src/modules/ai/ai.service.test.ts src/modules/player-enrichment/playerEnrichment.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.seed.json",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",
@@ -23,10 +23,12 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@prisma/client": "^6.5.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "groq-sdk": "^1.6.0",
     "helmet": "^8.1.0",
     "socket.io": "^4.8.1",
     "zod": "^3.24.2"

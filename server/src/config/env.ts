@@ -52,6 +52,30 @@ const envSchema = z.object({
   GROQ_API_BASE_URL: z.string().url().default('https://api.groq.com/openai/v1'),
   GROQ_MODEL: z.string().min(1).default('openai/gpt-oss-120b'),
   GROQ_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
+
+  // Player Enrichment Research Provider (defaults to Groq browser_search; Gemini kept behind flag)
+  PLAYER_ENRICHMENT_PROVIDER: z.enum(['groq', 'gemini']).default('groq'),
+  GROQ_RESEARCH_API_KEY: z.string().optional(),
+  GROQ_RESEARCH_MODEL: z.string().min(1).default('openai/gpt-oss-120b'),
+
+  // Google Gemini Web-Grounded Player Enrichment — keep GEMINI_API_KEY exclusively server-side
+  GEMINI_API_KEY: z.string().optional(),
+  GEMINI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
+  GEMINI_TIMEOUT_MS: z.coerce.number().int().min(2000).max(60000).default(20000),
+  PLAYER_ENRICHMENT_CACHE_TTL_MS: z.coerce
+    .number()
+    .int()
+    .min(60000)
+    .max(604800000)
+    .default(6 * 60 * 60 * 1000), // 6 hours
+  PLAYER_ENRICHMENT_REQUEST_DELAY_MS: z.coerce.number().int().min(0).max(60000).default(4000),
+  PLAYER_ENRICHMENT_COOLDOWN_BASE_MS: z.coerce
+    .number()
+    .int()
+    .min(10000)
+    .max(86400000)
+    .default(60000), // 1 min base backoff on 429
+  PLAYER_ENRICHMENT_ADMIN_TOKEN: z.string().optional(),
 });
 
 const parsed = envSchema.safeParse(process.env);

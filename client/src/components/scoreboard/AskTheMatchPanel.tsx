@@ -55,7 +55,7 @@ export function AskTheMatchPanel({ matchId, matchTitle }: AskTheMatchPanelProps)
   };
 
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
+    <div className="stadium-glass rounded-2xl p-5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
         <div className="flex items-center gap-2">
           <Bot className="h-5 w-5 text-emerald-400" />

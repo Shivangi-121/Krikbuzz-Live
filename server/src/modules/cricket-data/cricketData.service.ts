@@ -1,6 +1,7 @@
 import { MatchSource, MatchStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
+import type { CaptainEnrichmentService } from './captainEnrichment.service';
 import type {
   CricketDataStatusDTO,
   LiveMatchesApiResponse,
@@ -22,6 +23,7 @@ export interface CricketDataServiceOptions {
   provider: CricketDataProvider;
   syncIntervalMs: number;
   demoHooks?: DemoSimulatorHooks;
+  captainEnrichment?: CaptainEnrichmentService;
   /** Set true only when PostgreSQL persistence should be attempted during sync. */
   persistToDatabase?: boolean;
 }
@@ -43,6 +45,7 @@ export class CricketDataService {
   private readonly provider: CricketDataProvider;
   private readonly syncIntervalMs: number;
   private readonly demoHooks: DemoSimulatorHooks | undefined;
+  private readonly captainEnrichment: CaptainEnrichmentService | undefined;
   private persistToDatabase: boolean;
 
   private providerStatus: ProviderConnectionStatus;
@@ -63,6 +66,7 @@ export class CricketDataService {
     this.provider = options.provider;
     this.syncIntervalMs = options.syncIntervalMs;
     this.demoHooks = options.demoHooks;
+    this.captainEnrichment = options.captainEnrichment;
     this.persistToDatabase = options.persistToDatabase ?? false;
 
     if (this.provider.isConfigured()) {
@@ -257,8 +261,12 @@ export class CricketDataService {
         throw new AppError(`Match not found: ${externalId}`, 404);
       }
 
-      this.matchDetailCache.set(externalId, result.data);
-      return result.data;
+      const enriched = this.captainEnrichment
+        ? await this.captainEnrichment.enrichMatchDetail(result.data)
+        : result.data;
+
+      this.matchDetailCache.set(externalId, enriched);
+      return enriched;
     } catch (error) {
       if (error instanceof AppError) throw error;
       const cached = this.matchDetailCache.get(externalId);

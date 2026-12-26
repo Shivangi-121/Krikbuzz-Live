@@ -2,11 +2,19 @@ export type NormalizedMatchStatus = 'UPCOMING' | 'LIVE' | 'COMPLETED' | 'ABANDON
 
 export type ProviderConnectionStatus = 'UNCONFIGURED' | 'HEALTHY' | 'ERROR' | 'RATE_LIMITED';
 
+export interface NormalizedCaptain {
+  id: string;
+  name: string;
+  imageUrl: string | null;
+  role?: 'Captain';
+}
+
 export interface NormalizedTeam {
   id: string;
   name: string;
   code: string;
   logoUrl: string | null;
+  captain?: NormalizedCaptain | null;
 }
 
 export interface NormalizedInningsScore {

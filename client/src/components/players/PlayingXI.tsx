@@ -24,7 +24,7 @@ export function PlayingXI({ teamName, players }: PlayingXIProps) {
   }
 
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
+    <div className="stadium-glass rounded-2xl p-5">
       <h3 className="text-sm font-extrabold tracking-wide text-white uppercase">{teamName}</h3>
       <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
         {players.map((player) => (

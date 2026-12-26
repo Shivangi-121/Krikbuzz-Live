@@ -5,11 +5,17 @@ import { env } from './config/env';
 import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
 import { GroqClient } from './modules/ai/groq.client';
 import { MatchAssistantService } from './modules/ai/matchAssistant.service';
+import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
 import { CricketDataScheduler } from './modules/cricket-data/cricketData.scheduler';
 import { CricketDataService } from './modules/cricket-data/cricketData.service';
 import type { CricketDataProvider } from './modules/cricket-data/providers/cricketProvider.interface';
 import { SportmonksProvider } from './modules/cricket-data/providers/sportmonks.provider';
 import { SportScoreProvider } from './modules/cricket-data/providers/sportscore.provider';
+import { PrismaEnrichmentCacheStore } from './modules/player-enrichment/enrichmentCache.store';
+import { GeminiSearchClient } from './modules/player-enrichment/gemini.client';
+import { GroqResearchClient } from './modules/player-enrichment/groqResearch.client';
+import { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
+import type { WebResearchClient } from './modules/player-enrichment/researchClient.interface';
 import { BallSimulator } from './simulator/ballSimulator';
 
 const groqClient = new GroqClient({
@@ -17,6 +23,29 @@ const groqClient = new GroqClient({
   baseUrl: env.GROQ_API_BASE_URL,
   model: env.GROQ_MODEL,
   timeoutMs: env.GROQ_TIMEOUT_MS,
+});
+
+const researchClient: WebResearchClient =
+  env.PLAYER_ENRICHMENT_PROVIDER === 'groq'
+    ? new GroqResearchClient({
+        apiKey: env.GROQ_RESEARCH_API_KEY,
+        model: env.GROQ_RESEARCH_MODEL,
+        timeoutMs: env.GEMINI_TIMEOUT_MS,
+      })
+    : new GeminiSearchClient({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL,
+        timeoutMs: env.GEMINI_TIMEOUT_MS,
+      });
+
+const enrichmentCacheStore = new PrismaEnrichmentCacheStore(false);
+
+const playerResearchService = new PlayerResearchService({
+  researchClient,
+  cacheStore: enrichmentCacheStore,
+  cacheTtlMs: env.PLAYER_ENRICHMENT_CACHE_TTL_MS,
+  requestDelayMs: env.PLAYER_ENRICHMENT_REQUEST_DELAY_MS,
+  cooldownBaseMs: env.PLAYER_ENRICHMENT_COOLDOWN_BASE_MS,
 });
 
 const aiCommentaryGenerator = new CommentaryGeneratorService(groqClient);
@@ -59,9 +88,16 @@ const cricketProvider: CricketDataProvider =
         timeoutMs: env.CRICKET_API_TIMEOUT_MS,
       });
 
+const captainEnrichmentService = new CaptainEnrichmentService({
+  baseUrl: env.CRICKET_API_BASE_URL,
+  apiToken: env.CRICKET_API_TOKEN,
+  timeoutMs: env.CRICKET_API_TIMEOUT_MS,
+});
+
 const cricketDataService = new CricketDataService({
   provider: cricketProvider,
   syncIntervalMs: env.CRICKET_SYNC_INTERVAL_MS,
+  captainEnrichment: captainEnrichmentService,
   persistToDatabase: false,
   demoHooks: {
     pause: async () => {
@@ -104,8 +140,14 @@ async function initDatabase(): Promise<boolean> {
 async function bootstrap(): Promise<void> {
   dbConnected = await initDatabase();
   cricketDataService.setDatabasePersistence(dbConnected);
+  enrichmentCacheStore.setDbEnabled(dbConnected);
 
-  const app = createApp({ cricketDataService, matchAssistantService });
+  const app = createApp({
+    cricketDataService,
+    matchAssistantService,
+    playerResearchService,
+    playerEnrichmentAdminToken: env.PLAYER_ENRICHMENT_ADMIN_TOKEN,
+  });
   const server = http.createServer(app);
 
   server.listen(env.PORT, () => {

@@ -8,7 +8,12 @@ interface MainLayoutProps {
 
 export function MainLayout({ children }: MainLayoutProps) {
   return (
-    <div className="flex min-h-screen flex-col bg-[#060b16] bg-stadium-grid text-slate-100">
+    <div className="stadium-viewport flex min-h-screen flex-col text-slate-100">
+      {/* Layer 1: Full-viewport stadium photograph + atmospheric dark-green overlay */}
+      <div className="stadium-bg-layer" aria-hidden="true" />
+      <div className="stadium-overlay-layer floodlight-glow" aria-hidden="true" />
+
+      {/* Layer 2 & 3: Glassmorphic application chrome + high-contrast cricket content */}
       <Navbar />
       <main className="flex-1">{children}</main>
       <Footer />

@@ -20,7 +20,7 @@ export function TopPerformerCard({
   imageUrl,
 }: TopPerformerCardProps) {
   return (
-    <div className="rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0f1a30] to-[#091120] p-4 shadow-lg">
+    <div className="stadium-glass rounded-2xl p-4">
       <div className="flex items-center justify-between gap-2">
         <Badge variant="green">
           <Award className="h-3 w-3" />

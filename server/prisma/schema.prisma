@@ -201,3 +201,35 @@ model ChatMessage {
   @@index([userId])
   @@map("chat_messages")
 }
+
+/// Persistent cache for verified captain research & player portrait metadata.
+/// Prevents repeated LLM web-search calls across server restarts and page loads.
+model CaptainEnrichmentCache {
+  id                    String   @id @default(cuid())
+  matchId               String
+  teamId                String
+  teamName              String
+  playerId              String?
+  captainName           String?
+  designation           String   @default("UNKNOWN")
+  playingRole           String?
+  battingStyle          String?
+  bowlingStyle          String?
+  profileSummary        String?
+  imageUrl              String?
+  imageSourceUrl        String?
+  verificationStatus    String   @default("UNAVAILABLE")
+  sourcesJson           String   @default("[]")
+  confidenceReasonsJson String   @default("[]")
+  provider              String   @default("groq_browser_search")
+  model                 String?
+  researchedAt          DateTime @default(now())
+  expiresAt             DateTime
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([matchId, teamId])
+  @@index([matchId])
+  @@index([expiresAt])
+  @@map("captain_enrichment_cache")
+}

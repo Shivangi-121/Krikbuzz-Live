@@ -16,15 +16,15 @@ export function LiveMatchCard({ match, isStale = false }: LiveMatchCardProps) {
   return (
     <Link
       to={`/matches/${encodeURIComponent(match.externalId)}`}
-      className="group relative flex flex-col overflow-hidden rounded-2xl border border-slate-800/90 bg-gradient-to-br from-[#0d182d] via-[#0a1324] to-[#080e1a] p-5 shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/50 hover:shadow-emerald-950/30"
+      className="stadium-glass group relative flex flex-col overflow-hidden rounded-2xl p-5 transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-[0_16px_42px_rgba(0,0,0,0.48),0_0_24px_rgba(16,185,129,0.14)]"
     >
-      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-yellow-400 to-emerald-500" />
+      <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-green-300 to-emerald-500 opacity-90" />
 
       {/* Top row: status + format + tournament */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Badge variant="yellow">
-            <span className="h-1.5 w-1.5 rounded-full bg-yellow-300 animate-pulse" />
+          <Badge variant="green">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-300 shadow-[0_0_6px_rgba(110,231,183,0.9)] motion-safe:animate-pulse" />
             LIVE
           </Badge>
           {isStale && <Badge variant="red">STALE</Badge>}
@@ -50,7 +50,7 @@ export function LiveMatchCard({ match, isStale = false }: LiveMatchCardProps) {
         ].map(({ team, innings }) => (
           <div
             key={team.id}
-            className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3.5 py-2.5"
+            className="stadium-score-well flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <TeamLogo name={team.name} code={team.code} logoUrl={team.logoUrl} size="sm" />

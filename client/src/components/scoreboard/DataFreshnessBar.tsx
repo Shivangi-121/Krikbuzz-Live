@@ -27,7 +27,7 @@ export function DataFreshnessBar({ status }: DataFreshnessBarProps) {
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-[#0b1324]/80 px-4 py-2.5 text-xs">
+      <div className="stadium-glass flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-2.5">
           <Badge variant={sourceBadge.variant}>
             <Radio className="h-3 w-3" />

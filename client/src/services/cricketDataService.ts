@@ -37,3 +37,30 @@ export async function fetchCricketCommentary(matchId: string): Promise<Normalize
   );
   return response.data.commentary;
 }
+
+export interface PlayerEnrichmentResponse {
+  matchId: string;
+  provider: string;
+  model: string | null;
+  searchGroundingUsed: boolean;
+  cached: boolean;
+  teams: Array<{
+    teamId: string;
+    teamName: string;
+    captain: {
+      playerId: string;
+      name: string;
+      designation: string;
+      playingRole: string | null;
+      imageUrl: string | null;
+    } | null;
+    verificationStatus: 'VERIFIED' | 'PARTIAL' | 'UNVERIFIED' | 'UNAVAILABLE';
+  }>;
+}
+
+export async function fetchPlayerEnrichment(matchId: string): Promise<PlayerEnrichmentResponse> {
+  const response = await apiClient.get<PlayerEnrichmentResponse>(
+    `/api/cricket/matches/${encodeURIComponent(matchId)}/player-enrichment`
+  );
+  return response.data;
+}

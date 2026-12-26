@@ -1,9 +1,9 @@
 export function Footer() {
   return (
-    <footer className="border-t border-slate-800/80 bg-[#050912]">
-      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-slate-500 sm:flex-row sm:px-6 lg:px-8">
+    <footer className="stadium-footer">
+      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 py-6 text-xs text-slate-400 sm:flex-row sm:px-6 lg:px-8">
         <p>
-          <span className="font-semibold text-slate-300">KRIKBUZZ LIVE</span> — Real-Time Cricket
+          <span className="font-semibold text-white">KRIKBUZZ LIVE</span> — Live Cricket Stadium
           Match Centre
         </p>
         <p className="flex flex-wrap items-center justify-center gap-2">
@@ -18,7 +18,7 @@ export function Footer() {
               Powered by SportScore
             </a>
           </span>
-          <span className="text-slate-700">·</span>
+          <span className="text-emerald-500/40">·</span>
           <span>Demo data labeled where shown</span>
         </p>
       </div>

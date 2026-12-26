@@ -5,25 +5,22 @@ import {
   Bot,
   LayoutDashboard,
   ListChecks,
-  MapPin,
   MessageSquareText,
-  Radio,
-  Trophy,
   Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { PlayerAvatar } from '../components/players/PlayerAvatar';
 import { PlayingXI } from '../components/players/PlayingXI';
-import { TeamLogo } from '../components/players/TeamLogo';
 import { TopPerformerCard } from '../components/players/TopPerformerCard';
 import { AskTheMatchPanel } from '../components/scoreboard/AskTheMatchPanel';
 import { CommentaryTimeline } from '../components/scoreboard/CommentaryTimeline';
-import { Badge } from '../components/ui/Badge';
+import { MatchHeader } from '../components/scoreboard/MatchHeader';
 import {
   fetchCricketCommentary,
   fetchCricketMatchDetail,
   fetchCricketScorecard,
+  fetchPlayerEnrichment,
 } from '../services/cricketDataService';
 import type {
   NormalizedCommentary,
@@ -68,6 +65,49 @@ export function MatchCentrePage() {
         setScorecard(scorecardRes);
         setCommentary(commentaryRes);
         setError(null);
+
+        // Non-blocking supplementary captain enrichment via cached Gemini + Google Search backend endpoint.
+        void fetchPlayerEnrichment(id)
+          .then((enrichment) => {
+            if (cancelled) return;
+            setMatch((prev) => {
+              if (!prev) return prev;
+              const teamAEnrich = enrichment.teams.find((t) => t.teamId === prev.teamA.id);
+              const teamBEnrich = enrichment.teams.find((t) => t.teamId === prev.teamB.id);
+              return {
+                ...prev,
+                teamA: {
+                  ...prev.teamA,
+                  captain:
+                    prev.teamA.captain ??
+                    (teamAEnrich?.captain
+                      ? {
+                          id: teamAEnrich.captain.playerId,
+                          name: teamAEnrich.captain.name,
+                          imageUrl: teamAEnrich.captain.imageUrl,
+                          role: 'Captain',
+                        }
+                      : null),
+                },
+                teamB: {
+                  ...prev.teamB,
+                  captain:
+                    prev.teamB.captain ??
+                    (teamBEnrich?.captain
+                      ? {
+                          id: teamBEnrich.captain.playerId,
+                          name: teamBEnrich.captain.name,
+                          imageUrl: teamBEnrich.captain.imageUrl,
+                          role: 'Captain',
+                        }
+                      : null),
+                },
+              };
+            });
+          })
+          .catch(() => {
+            // Keep Match Centre working normally even if enrichment fails.
+          });
       } catch (err) {
         if (cancelled) return;
         setError(
@@ -189,89 +229,13 @@ export function MatchCentrePage() {
         Back to Live Matches
       </Link>
 
-      {/* Broadcast Match Header */}
-      <section className="relative overflow-hidden rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#0e1c36] via-[#0a1324] to-[#070d18] p-6 shadow-2xl">
-        <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-emerald-400 via-lime-300 to-yellow-400" />
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={match.status === 'LIVE' ? 'yellow' : 'slate'}>
-            {match.status === 'LIVE' && (
-              <span className="h-1.5 w-1.5 rounded-full bg-lime-300 motion-safe:animate-pulse" />
-            )}
-            {match.status}
-          </Badge>
-          {match.format && <Badge variant="green">{match.format}</Badge>}
-          <Badge variant="slate">
-            <Radio className="h-3 w-3 text-emerald-400" />
-            Provider: {match.provider}
-          </Badge>
-        </div>
-
-        <h1 className="mt-3 text-2xl font-black tracking-tight text-white sm:text-3xl">
-          {match.title}
-        </h1>
-
-        <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-400">
-          {match.tournament && (
-            <span className="inline-flex items-center gap-1">
-              <Trophy className="h-3.5 w-3.5 text-emerald-400" />
-              {match.tournament}
-            </span>
-          )}
-          {match.venue && (
-            <span className="inline-flex items-center gap-1">
-              <MapPin className="h-3.5 w-3.5 text-slate-500" />
-              {match.venue}
-            </span>
-          )}
-        </div>
-
-        {match.statusText && (
-          <p className="mt-3 text-sm font-bold text-yellow-300">{match.statusText}</p>
-        )}
-
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-          {[match.teamA, match.teamB].map((team) => {
-            const teamInns = match.innings.filter((i) => i.teamId === team.id);
-            const latest = teamInns[teamInns.length - 1];
-            return (
-              <div
-                key={team.id}
-                className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/65 px-4 py-3"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <TeamLogo name={team.name} code={team.code} logoUrl={team.logoUrl} size="md" />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-bold text-white">{team.name}</p>
-                    <p className="text-[11px] text-slate-400">
-                      {latest ? `Innings ${latest.inningsNumber}` : 'Yet to bat'}
-                    </p>
-                  </div>
-                </div>
-                <div className="shrink-0 text-right font-mono tabular-nums">
-                  {latest ? (
-                    <>
-                      <p className="text-2xl font-black text-white">
-                        {latest.runs}/{latest.wickets}
-                      </p>
-                      <p className="text-[11px] text-emerald-300">
-                        ({latest.overs} ov{latest.runRate ? ` · RR ${latest.runRate}` : ''})
-                      </p>
-                    </>
-                  ) : (
-                    <span className="text-xs text-slate-500">—</span>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </section>
+      {/* Broadcast Match Header with Captain Portraits */}
+      <MatchHeader match={match} />
 
       {/* Navigation Tabs */}
       <nav
         aria-label="Match centre sections"
-        className="flex gap-1.5 overflow-x-auto rounded-2xl border border-slate-800/80 bg-[#0b1324]/90 p-1.5"
+        className="stadium-glass flex gap-1.5 overflow-x-auto rounded-2xl p-1.5"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -340,7 +304,7 @@ export function MatchCentrePage() {
             scorecard.innings.map((inn) => (
               <div
                 key={inn.inningsNumber}
-                className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5"
+                className="stadium-glass rounded-2xl p-5"
               >
                 <div className="flex flex-wrap items-center justify-between border-b border-slate-800 pb-3">
                   <h2 className="text-base font-bold text-white">
