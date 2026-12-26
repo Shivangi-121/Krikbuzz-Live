@@ -3,11 +3,35 @@ import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
 import type { PredictionService } from './prediction.service';
 
-const predictionBodySchema = z.object({
-  inningsNumber: z.number().int().min(1),
-  overNumber: z.number().int().min(0),
-  bucket: z.enum(['0-5', '6-10', '11+']),
-});
+const predictionBodySchema = z
+  .object({
+    inningsNumber: z.number().int().min(1).optional(),
+    innings: z.number().int().min(1).optional(),
+    overNumber: z.number().int().min(0).optional(),
+    over: z.number().int().min(0).optional(),
+    bucket: z.enum(['0-5', '6-10', '11+']),
+  })
+  .transform((data, ctx) => {
+    const inningsNumber = data.inningsNumber ?? data.innings;
+    const overNumber = data.overNumber ?? data.over;
+    if (inningsNumber === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['innings'],
+        message: 'innings (or inningsNumber) is required',
+      });
+      return z.NEVER;
+    }
+    if (overNumber === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['over'],
+        message: 'over (or overNumber) is required',
+      });
+      return z.NEVER;
+    }
+    return { inningsNumber, overNumber, bucket: data.bucket };
+  });
 
 export function createPredictionRouter(
   predictionService: PredictionService,

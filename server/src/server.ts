@@ -13,7 +13,11 @@ import { GroqClient } from './modules/ai/groq.client';
 import { MatchAssistantService } from './modules/ai/matchAssistant.service';
 import { AuthService } from './modules/auth/auth.service';
 import { PrismaUserRepository } from './modules/auth/prismaUser.repository';
-import { getBallsSince, recordBallForMatch } from './modules/balls/ball.service';
+import {
+  ensureDemoMatchExists,
+  getBallsSince,
+  recordBallForMatch,
+} from './modules/balls/ball.service';
 import { ChatService } from './modules/chat/chat.service';
 import {
   InMemoryChatRateLimiter,
@@ -95,6 +99,8 @@ const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
+  cycleOnComplete: true,
+  ensureMatchExists: () => ensureDemoMatchExists(env.SIMULATOR_MATCH_ID),
   canExecuteTick: () => !requireLeaderElection || Boolean(leaderElector?.leader),
   getFencingContext: () => leaderElector?.getFencingContext() ?? null,
   get requireFencing() {
@@ -163,26 +169,8 @@ const cricketDataService = new CricketDataService({
     socketHub?.broadcastLiveMatches(payload);
   },
   persistToDatabase: false,
-  demoHooks: {
-    pause: async () => {
-      await leaderElector?.stop();
-      await simulator.stop();
-    },
-    resume: async () => {
-      if (!dbConnected || !env.SIMULATOR_ENABLED) {
-        return;
-      }
-      if (leaderElector) {
-        await leaderElector.start();
-      } else if (!requireLeaderElection) {
-        await simulator.start();
-      } else {
-        console.warn(
-          '[LeaderElection] Redis leadership unavailable; simulator will stay stopped (fail-closed).'
-        );
-      }
-    },
-  },
+  // Real SportScore matches stay completely separate from the always-live `demo` match.
+  // We intentionally do not attach `demoHooks` so `demo` never pauses when real matches are live.
 });
 
 const cricketScheduler = new CricketDataScheduler(cricketDataService, env.CRICKET_SYNC_INTERVAL_MS, {
@@ -462,6 +450,7 @@ const app = createApp({
       const result = await recordBallForMatch(matchId, generateDeliveryOutcome, {
         maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
         fencing,
+        cycleOnComplete: matchId === env.SIMULATOR_MATCH_ID,
       });
       if (result) {
         socketHub?.broadcastDemoBall(matchId, result);
@@ -531,6 +520,16 @@ const app = createApp({
 
     if (!dbConnected) {
       console.warn('[Simulator] Database unavailable; demo simulator will stay paused.');
+    } else if (env.SIMULATOR_ENABLED) {
+      if (leaderElector) {
+        void leaderElector.start();
+      } else if (!requireLeaderElection) {
+        void simulator.start();
+      } else {
+        console.warn(
+          '[LeaderElection] Redis leadership unavailable; demo simulator will stay paused (fail-closed).'
+        );
+      }
     }
   });
 

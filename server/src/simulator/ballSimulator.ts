@@ -29,6 +29,13 @@ export interface BallSimulatorConfig {
   getFencingContext?: () => FencingContext | null;
   /** When true, refuses to perform an unfenced write if no fencing context is available. */
   requireFencing?: boolean;
+  /**
+   * When true, automatically transitions into a new match cycle after an even innings completes
+   * and keeps the match live indefinitely (used for the always-live `demo` match).
+   */
+  cycleOnComplete?: boolean;
+  /** Optional idempotent hook invoked before starting to ensure the target match exists. */
+  ensureMatchExists?: () => Promise<void>;
 }
 
 /**
@@ -61,6 +68,17 @@ export class BallSimulator {
       return;
     }
 
+    if (this.config.ensureMatchExists) {
+      try {
+        await this.config.ensureMatchExists();
+      } catch (error) {
+        const reason =
+          error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : String(error);
+        console.error(`[Simulator] Failed to ensure match "${this.config.matchId}" exists: ${reason}`);
+        return;
+      }
+    }
+
     let match: { id: string; status: MatchStatus } | null = null;
     try {
       match = await prisma.match.findUnique({
@@ -81,7 +99,7 @@ export class BallSimulator {
       return;
     }
 
-    if (match.status === MatchStatus.COMPLETED) {
+    if (match.status === MatchStatus.COMPLETED && !this.config.cycleOnComplete) {
       console.log(
         `[Simulator] Match "${this.config.matchId}" is already COMPLETED. Simulator will not start.`
       );
@@ -90,7 +108,7 @@ export class BallSimulator {
 
     this.isRunning = true;
     console.log(
-      `[Simulator] Started for match "${this.config.matchId}" (interval: ${this.config.intervalMs}ms, maxLegalBalls: ${this.config.maxLegalBalls})`
+      `[Simulator] Started for match "${this.config.matchId}" (interval: ${this.config.intervalMs}ms, maxLegalBalls: ${this.config.maxLegalBalls}, cycleOnComplete: ${Boolean(this.config.cycleOnComplete)})`
     );
     this.scheduleNextTick(0);
   }
@@ -151,6 +169,7 @@ export class BallSimulator {
       const result = await recordBallForMatch(this.config.matchId, generateDeliveryOutcome, {
         maxLegalBalls: this.config.maxLegalBalls,
         fencing: fencing ?? undefined,
+        cycleOnComplete: this.config.cycleOnComplete,
       });
 
       if (result === null) {
@@ -172,7 +191,7 @@ export class BallSimulator {
 
       this.config.onBallPersisted?.(result);
 
-      if (matchStatus === MatchStatus.COMPLETED) {
+      if (matchStatus === MatchStatus.COMPLETED && !this.config.cycleOnComplete) {
         console.log(`[Simulator] Match "${this.config.matchId}" COMPLETED. Stopping loop.`);
         this.isRunning = false;
       }

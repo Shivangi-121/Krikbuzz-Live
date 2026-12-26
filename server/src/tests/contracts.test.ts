@@ -147,6 +147,14 @@ describe('M1–M5 REST Contract Tests', () => {
     });
     assert.equal(dup.status, 409);
 
+    // Problem-statement contract alias: { innings, over, bucket }
+    const aliasOk = await fetch(`${baseUrl}/api/matches/demo/predictions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${fanToken}` },
+      body: JSON.stringify({ innings: 1, over: 4, bucket: '0-5' }),
+    });
+    assert.equal(aliasOk.status, 201);
+
     // Settle over 3 with 9 runs -> 10 points exact match!
     await predictionService.settleOver('demo', 1, 3, 9);
     const lb = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);

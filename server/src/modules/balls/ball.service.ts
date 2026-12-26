@@ -1,4 +1,4 @@
-import { MatchStatus, Prisma } from '@prisma/client';
+import { MatchSource, MatchStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { assertAndAdvanceFence, type FencingContext } from '../../utils/fencing';
@@ -8,6 +8,52 @@ import {
   DEFAULT_MAX_LEGAL_BALLS,
   type DeliveryOutcome,
 } from './scoring.engine';
+
+export const DEFAULT_DEMO_MATCH = {
+  id: 'demo',
+  title: 'India vs Australia – 3rd T20I (Demo)',
+  teamA: 'India',
+  teamB: 'Australia',
+  venue: 'Melbourne Cricket Ground, Melbourne',
+} as const;
+
+/**
+ * Idempotently ensures the always-live demo match and its initial innings exist.
+ * Never resets live progress (status, currentInnings, score, or balls) on restart.
+ */
+export async function ensureDemoMatchExists(matchId: string = DEFAULT_DEMO_MATCH.id): Promise<void> {
+  const match = await prisma.match.upsert({
+    where: { id: matchId },
+    create: {
+      id: matchId,
+      title: DEFAULT_DEMO_MATCH.title,
+      teamA: DEFAULT_DEMO_MATCH.teamA,
+      teamB: DEFAULT_DEMO_MATCH.teamB,
+      venue: DEFAULT_DEMO_MATCH.venue,
+      status: MatchStatus.LIVE,
+      source: MatchSource.DEMO,
+      currentInnings: 1,
+    },
+    update: {},
+    select: { id: true, teamA: true, teamB: true },
+  });
+
+  await prisma.innings.upsert({
+    where: {
+      matchId_inningsNumber: {
+        matchId: match.id,
+        inningsNumber: 1,
+      },
+    },
+    create: {
+      matchId: match.id,
+      inningsNumber: 1,
+      battingTeam: match.teamA,
+      bowlingTeam: match.teamB,
+    },
+    update: {},
+  });
+}
 
 interface LockedMatchRow {
   id: string;
@@ -52,6 +98,12 @@ export interface RecordBallOptions {
   maxLegalBalls?: number;
   /** Optional distributed fencing epoch enforced transactionally inside PostgreSQL. */
   fencing?: FencingContext;
+  /**
+   * When true (used for the always-live `demo` match), completing an even-numbered
+   * innings automatically starts a new cycle (innings N+1) with strictly increasing
+   * ball `seq` and zero deleted history.
+   */
+  cycleOnComplete?: boolean;
 }
 
 /**
@@ -69,6 +121,7 @@ export async function recordBallForMatch(
   options: RecordBallOptions = {}
 ): Promise<PersistedBallResult | null> {
   const maxLegalBalls = options.maxLegalBalls ?? DEFAULT_MAX_LEGAL_BALLS;
+  const cycleOnComplete = options.cycleOnComplete ?? false;
 
   return prisma.$transaction(async (tx: Prisma.TransactionClient) => {
     if (options.fencing) {
@@ -87,7 +140,7 @@ export async function recordBallForMatch(
       return null;
     }
 
-    if (match.status === MatchStatus.COMPLETED) {
+    if (match.status === MatchStatus.COMPLETED && !cycleOnComplete) {
       return null;
     }
 
@@ -107,22 +160,29 @@ export async function recordBallForMatch(
       );
     }
 
-    // Handle transition between innings 1 and innings 2, or completing the match.
+    // Handle transition between innings (odd -> even), completing the match,
+    // or starting a new cycle (even -> next odd) when `cycleOnComplete` is true.
     if (currentInnings.isCompleted) {
-      if (activeInningsNumber === 1) {
-        activeInningsNumber = 2;
+      const isOddInnings = activeInningsNumber % 2 === 1;
+      if (isOddInnings || cycleOnComplete) {
+        const nextInningsNumber = activeInningsNumber + 1;
+        const nextBattingTeam =
+          nextInningsNumber % 2 === 1 ? match.teamA : match.teamB;
+        const nextBowlingTeam =
+          nextInningsNumber % 2 === 1 ? match.teamB : match.teamA;
+        activeInningsNumber = nextInningsNumber;
         currentInnings = await tx.innings.upsert({
           where: {
             matchId_inningsNumber: {
               matchId: match.id,
-              inningsNumber: 2,
+              inningsNumber: nextInningsNumber,
             },
           },
           create: {
             matchId: match.id,
-            inningsNumber: 2,
-            battingTeam: currentInnings.bowlingTeam,
-            bowlingTeam: currentInnings.battingTeam,
+            inningsNumber: nextInningsNumber,
+            battingTeam: nextBattingTeam,
+            bowlingTeam: nextBowlingTeam,
           },
           update: {},
         });
@@ -181,8 +241,9 @@ export async function recordBallForMatch(
       },
     });
 
+    const isCycleFinalInnings = activeInningsNumber % 2 === 0;
     const nextMatchStatus =
-      scored.nextInnings.isCompleted && activeInningsNumber >= 2
+      !cycleOnComplete && scored.nextInnings.isCompleted && isCycleFinalInnings
         ? MatchStatus.COMPLETED
         : MatchStatus.LIVE;
 
