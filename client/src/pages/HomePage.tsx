@@ -1,9 +1,10 @@
 import { Bot, Flame, ShieldCheck, Trophy, Tv } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { DemoMatchCard } from '../components/scoreboard/DemoMatchCard';
+import { LiveMatchPanel } from '../components/scoreboard/LiveMatchPanel';
 import { ScoreboardPreview } from '../components/scoreboard/ScoreboardPreview';
 import { Badge } from '../components/ui/Badge';
 import { DEMO_FEATURED_MATCH } from '../data/demoMatch';
+import { useLiveMatchPolling } from '../hooks/useLiveMatchPolling';
 import { useConnectionStore } from '../store/useConnectionStore';
 
 const UPCOMING_PILLARS = [
@@ -35,6 +36,7 @@ const UPCOMING_PILLARS = [
 
 export function HomePage() {
   const status = useConnectionStore((state) => state.status);
+  const liveState = useLiveMatchPolling('demo');
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -42,7 +44,7 @@ export function HomePage() {
       <section className="relative overflow-hidden rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#0d182d] via-[#091121] to-[#070c17] p-6 sm:p-10">
         <div className="max-w-3xl space-y-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Badge variant="green">Foundation Release</Badge>
+            <Badge variant="green">Milestone 3 · Live Polling</Badge>
             <Badge variant="slate">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
               API Health: {status}
@@ -62,7 +64,7 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* LIVE MATCHES Section */}
+      {/* LIVE MATCHES Section (Real backend data via temporary 2s polling) */}
       <section aria-labelledby="live-matches-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -75,14 +77,20 @@ export function HomePage() {
             </h2>
           </div>
           <span className="text-xs font-medium text-slate-400">
-            Showing static demo preview card
+            GET /api/matches · Temporary 2s polling (WebSockets next milestone)
           </span>
         </div>
 
-        <DemoMatchCard match={DEMO_FEATURED_MATCH} />
+        <LiveMatchPanel
+          match={liveState.activeMatch}
+          balls={liveState.balls}
+          loading={liveState.loading}
+          error={liveState.error}
+          lastUpdatedAt={liveState.lastUpdatedAt}
+        />
       </section>
 
-      {/* Scoreboard Preview + Roadmap Grid */}
+      {/* Static Layout Placeholder + Roadmap Grid */}
       <div className="grid gap-8 lg:grid-cols-12">
         <div className="lg:col-span-7">
           <ScoreboardPreview match={DEMO_FEATURED_MATCH} />

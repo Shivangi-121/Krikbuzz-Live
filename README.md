@@ -78,11 +78,15 @@ krikbuzz-live/
 
 Copy the example environment files if `.env` does not already exist:
 
-**Backend (`server/.env`)**
+**Backend (`server/.env`)** — copy from `server/.env.example`:
 ```env
 PORT=5000
 NODE_ENV=development
-CLIENT_URL=http://localhost:5173
+CLIENT_URL=http://localhost:5173,http://localhost:5174
+DATABASE_URL=postgresql://USER:PASSWORD@localhost:5432/krikbuzz_live?schema=public
+JWT_SECRET=replace-with-a-long-random-secret-at-least-32-chars
+SEED_ADMIN_EMAIL=admin@krikbuzz.dev
+SEED_ADMIN_PASSWORD=change-me-dev-only
 ```
 
 **Frontend (`client/.env`)**
@@ -103,6 +107,24 @@ npm install
 cd client
 npm install
 ```
+
+### 3. Database (PostgreSQL + Prisma)
+
+Requires a running PostgreSQL 14+ server and a database named in `DATABASE_URL`
+(e.g. `createdb krikbuzz_live`). See [docs/database.md](docs/database.md) for the schema.
+
+```bash
+cd server
+npm run prisma:generate   # generate Prisma Client
+npm run db:migrate        # apply migrations (dev)
+npm run db:seed           # idempotent demo data: match `demo`, innings 1, admin user
+```
+
+Other scripts: `prisma:validate`, `prisma:studio`, `db:migrate:deploy` (production),
+`db:migrate:status`, `db:reset` (drops all data).
+
+> In development the server still starts if the database is unreachable (it logs a warning);
+> in production a failed connection exits the process.
 
 ---
 

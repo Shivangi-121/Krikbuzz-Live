@@ -6,12 +6,34 @@ dotenv.config();
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
+
   // Comma-separated list of allowed frontend origins for CORS
   CLIENT_URL: z
     .string()
     .default('http://localhost:5173')
     .transform((value) => value.split(',').map((origin) => origin.trim()).filter(Boolean))
     .pipe(z.array(z.string().url()).min(1)),
+
+  // PostgreSQL connection string used by Prisma
+  DATABASE_URL: z
+    .string({ required_error: 'DATABASE_URL is required (see server/.env.example)' })
+    .min(1, 'DATABASE_URL is required (see server/.env.example)')
+    .refine(
+      (value) => value.startsWith('postgresql://') || value.startsWith('postgres://'),
+      'DATABASE_URL must be a PostgreSQL connection string (postgresql://...)'
+    ),
+
+  // Not consumed until the authentication milestone; validated early so misconfiguration surfaces now.
+  JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters').optional(),
+
+  // Ball simulator configuration (Milestone 3)
+  SIMULATOR_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  SIMULATOR_MATCH_ID: z.string().min(1).default('demo'),
+  SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(60000).default(3000),
+  MATCH_MAX_LEGAL_BALLS: z.coerce.number().int().min(6).max(3000).default(120),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -22,3 +44,4 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+export type Env = typeof env;

@@ -1,0 +1,181 @@
+// Krikbuzz Live – database schema
+// PostgreSQL via Prisma ORM. Table names are mapped to snake_case plurals.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Enums
+// ─────────────────────────────────────────────────────────────
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum MatchStatus {
+  UPCOMING
+  LIVE
+  COMPLETED
+}
+
+enum ExtraType {
+  WIDE
+  NO_BALL
+  BYE
+  LEG_BYE
+}
+
+enum WicketType {
+  BOWLED
+  CAUGHT
+  LBW
+  RUN_OUT
+  STUMPED
+  HIT_WICKET
+  RETIRED_OUT
+  OBSTRUCTING_THE_FIELD
+}
+
+/// Runs scored in a single over that a user predicts.
+enum PredictionBucket {
+  RUNS_0_5     @map("0-5")
+  RUNS_6_10    @map("6-10")
+  RUNS_11_PLUS @map("11+")
+}
+
+enum ModerationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ─────────────────────────────────────────────────────────────
+// Models
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(USER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@map("users")
+}
+
+model Match {
+  id             String      @id @default(cuid())
+  title          String
+  teamA          String
+  teamB          String
+  status         MatchStatus @default(UPCOMING)
+  venue          String
+  currentInnings Int         @default(1)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  innings      Innings[]
+  balls        Ball[]
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@map("matches")
+}
+
+model Innings {
+  id            String   @id @default(cuid())
+  matchId       String
+  inningsNumber Int
+  battingTeam   String
+  bowlingTeam   String
+  totalRuns     Int      @default(0)
+  wickets       Int      @default(0)
+  /// Count of legal deliveries; overs = legalBalls / 6 (remainder = balls in current over).
+  legalBalls    Int      @default(0)
+  isCompleted   Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  match Match  @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  balls Ball[]
+
+  @@unique([matchId, inningsNumber])
+  @@index([matchId])
+  @@map("innings")
+}
+
+model Ball {
+  id          String      @id @default(cuid())
+  matchId     String
+  inningsId   String
+  /// Monotonic sequence number within a match (1, 2, 3, ...). Unique per match.
+  seq         Int
+  overNumber  Int
+  ballInOver  Int
+  batsmanRuns Int         @default(0)
+  extraRuns   Int         @default(0)
+  totalRuns   Int         @default(0)
+  extraType   ExtraType?
+  isLegal     Boolean     @default(true)
+  isWicket    Boolean     @default(false)
+  wicketType  WicketType?
+  commentary  String?
+  createdAt   DateTime    @default(now())
+
+  match   Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  innings Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, seq])
+  @@index([inningsId, seq])
+  @@index([matchId, createdAt])
+  @@map("balls")
+}
+
+model Prediction {
+  id            String           @id @default(cuid())
+  userId        String
+  matchId       String
+  inningsNumber Int
+  overNumber    Int
+  bucket        PredictionBucket
+  points        Int              @default(0)
+  createdAt     DateTime         @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, inningsNumber, overNumber])
+  @@index([matchId, inningsNumber, overNumber])
+  @@index([userId, createdAt])
+  @@map("predictions")
+}
+
+model ChatMessage {
+  id               String           @id @default(cuid())
+  userId           String
+  matchId          String
+  text             String
+  moderationStatus ModerationStatus @default(PENDING)
+  createdAt        DateTime         @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@index([userId])
+  @@map("chat_messages")
+}
