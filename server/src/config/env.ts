@@ -34,6 +34,18 @@ const envSchema = z.object({
   SIMULATOR_MATCH_ID: z.string().min(1).default('demo'),
   SIMULATOR_INTERVAL_MS: z.coerce.number().int().min(500).max(60000).default(3000),
   MATCH_MAX_LEGAL_BALLS: z.coerce.number().int().min(6).max(3000).default(120),
+
+  // External cricket data provider configuration
+  CRICKET_DATA_PROVIDER: z.enum(['sportscore', 'sportmonks']).default('sportscore'),
+  SPORTSCORE_API_BASE_URL: z.string().url().default('https://sportscore.com'),
+  SPORTSCORE_API_KEY: z.string().optional(),
+  CRICKET_API_BASE_URL: z
+    .string()
+    .url()
+    .default('https://cricket.sportmonks.com/api/v2.0'),
+  CRICKET_API_TOKEN: z.string().optional(),
+  CRICKET_SYNC_INTERVAL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
+  CRICKET_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 });
 
 const parsed = envSchema.safeParse(process.env);

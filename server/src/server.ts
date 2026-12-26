@@ -2,6 +2,11 @@ import http from 'http';
 import { createApp } from './app';
 import { connectDatabase, disconnectDatabase } from './config/database';
 import { env } from './config/env';
+import { CricketDataScheduler } from './modules/cricket-data/cricketData.scheduler';
+import { CricketDataService } from './modules/cricket-data/cricketData.service';
+import type { CricketDataProvider } from './modules/cricket-data/providers/cricketProvider.interface';
+import { SportmonksProvider } from './modules/cricket-data/providers/sportmonks.provider';
+import { SportScoreProvider } from './modules/cricket-data/providers/sportscore.provider';
 import { BallSimulator } from './simulator/ballSimulator';
 
 const simulator = new BallSimulator({
@@ -9,6 +14,39 @@ const simulator = new BallSimulator({
   intervalMs: env.SIMULATOR_INTERVAL_MS,
   maxLegalBalls: env.MATCH_MAX_LEGAL_BALLS,
 });
+
+let dbConnected = false;
+
+const cricketProvider: CricketDataProvider =
+  env.CRICKET_DATA_PROVIDER === 'sportscore'
+    ? new SportScoreProvider({
+        baseUrl: env.SPORTSCORE_API_BASE_URL,
+        apiKey: env.SPORTSCORE_API_KEY,
+        timeoutMs: env.CRICKET_API_TIMEOUT_MS,
+      })
+    : new SportmonksProvider({
+        baseUrl: env.CRICKET_API_BASE_URL,
+        apiToken: env.CRICKET_API_TOKEN,
+        timeoutMs: env.CRICKET_API_TIMEOUT_MS,
+      });
+
+const cricketDataService = new CricketDataService({
+  provider: cricketProvider,
+  syncIntervalMs: env.CRICKET_SYNC_INTERVAL_MS,
+  persistToDatabase: false,
+  demoHooks: {
+    pause: async () => {
+      await simulator.stop();
+    },
+    resume: async () => {
+      if (dbConnected && env.SIMULATOR_ENABLED) {
+        await simulator.start();
+      }
+    },
+  },
+});
+
+const cricketScheduler = new CricketDataScheduler(cricketDataService, env.CRICKET_SYNC_INTERVAL_MS);
 
 /**
  * Connects to PostgreSQL before accepting traffic.
@@ -35,9 +73,10 @@ async function initDatabase(): Promise<boolean> {
 }
 
 async function bootstrap(): Promise<void> {
-  const dbConnected = await initDatabase();
+  dbConnected = await initDatabase();
+  cricketDataService.setDatabasePersistence(dbConnected);
 
-  const app = createApp();
+  const app = createApp({ cricketDataService });
   const server = http.createServer(app);
 
   server.listen(env.PORT, () => {
@@ -45,12 +84,17 @@ async function bootstrap(): Promise<void> {
       `[Krikbuzz Live Server] running in ${env.NODE_ENV} mode on http://localhost:${env.PORT}`
     );
 
-    if (dbConnected && env.SIMULATOR_ENABLED) {
-      void simulator.start();
-    } else if (!env.SIMULATOR_ENABLED) {
-      console.log('[Simulator] Disabled via SIMULATOR_ENABLED=false.');
-    } else {
-      console.warn('[Simulator] Skipped startup because database is not connected.');
+    if (!cricketProvider.isConfigured()) {
+      console.warn(
+        '[CricketData] CRICKET_API_TOKEN is not set. Real live matches are disabled; demo fallback is active.'
+      );
+    }
+
+    // Always run the centralized sync scheduler (it manages real-vs-demo fallback internally).
+    cricketScheduler.start();
+
+    if (!dbConnected) {
+      console.warn('[Simulator] Database unavailable; demo simulator will stay paused.');
     }
   });
 
@@ -60,18 +104,15 @@ async function bootstrap(): Promise<void> {
     shuttingDown = true;
     console.log(`\nReceived ${signal}. Shutting down gracefully...`);
 
-    simulator
-      .stop()
-      .catch((error: unknown) => console.error('[Simulator] Error during stop:', error))
-      .finally(() => {
-        server.close(() => {
-          console.log('HTTP server closed.');
-          disconnectDatabase()
-            .then(() => console.log('[Database] Disconnected.'))
-            .catch((error: unknown) => console.error('[Database] Error during disconnect:', error))
-            .finally(() => process.exit(0));
-        });
+    Promise.allSettled([cricketScheduler.stop(), simulator.stop()]).finally(() => {
+      server.close(() => {
+        console.log('HTTP server closed.');
+        disconnectDatabase()
+          .then(() => console.log('[Database] Disconnected.'))
+          .catch((error: unknown) => console.error('[Database] Error during disconnect:', error))
+          .finally(() => process.exit(0));
       });
+    });
   };
 
   process.on('SIGINT', () => shutdown('SIGINT'));

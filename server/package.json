@@ -8,7 +8,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "prisma generate && tsc",
     "start": "node dist/server.js",
-    "test": "tsx --test src/modules/balls/scoring.engine.test.ts src/simulator/outcomeGenerator.test.ts",
+    "test": "tsx --test src/modules/balls/scoring.engine.test.ts src/simulator/outcomeGenerator.test.ts src/modules/cricket-data/cricketData.service.test.ts src/modules/cricket-data/providers/sportscore.provider.test.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.seed.json",
     "prisma:validate": "prisma validate",
     "prisma:generate": "prisma generate",

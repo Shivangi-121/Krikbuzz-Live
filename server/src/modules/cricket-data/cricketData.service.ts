@@ -1,0 +1,330 @@
+import { MatchSource, MatchStatus } from '@prisma/client';
+import { prisma } from '../../config/database';
+import { AppError } from '../../middleware/errorHandler';
+import type {
+  CricketDataStatusDTO,
+  LiveMatchesApiResponse,
+  NormalizedCommentary,
+  NormalizedLiveMatch,
+  NormalizedMatchDetail,
+  NormalizedScorecard,
+  ProviderConnectionStatus,
+} from './cricketData.types';
+import type { CricketDataProvider } from './providers/cricketProvider.interface';
+import { ProviderRequestError } from './providers/sportmonks.provider';
+
+export interface DemoSimulatorHooks {
+  pause: () => Promise<void> | void;
+  resume: () => Promise<void> | void;
+}
+
+export interface CricketDataServiceOptions {
+  provider: CricketDataProvider;
+  syncIntervalMs: number;
+  demoHooks?: DemoSimulatorHooks;
+  /** Set true only when PostgreSQL persistence should be attempted during sync. */
+  persistToDatabase?: boolean;
+}
+
+/**
+ * Centralized orchestration layer for real-world cricket data.
+ *
+ * Responsibilities:
+ * - Periodically pulls ALL live matches centrally from the configured provider.
+ * - Caches the latest valid responses in memory (Redis can replace this cache later).
+ * - Decides centrally between real live matches and demo fallback:
+ *     1. Provider returns >= 1 live matches -> show ALL real matches, hide demo, pause simulator.
+ *     2. Provider succeeds with 0 live matches -> activate demo fallback, resume simulator.
+ *     3. Provider fails -> show stale cached real matches with warning (if available),
+ *        otherwise return an explicit provider error state. Never fabricate real scores.
+ *     4. Provider unconfigured -> report UNCONFIGURED and explicitly allow demo fallback.
+ */
+export class CricketDataService {
+  private readonly provider: CricketDataProvider;
+  private readonly syncIntervalMs: number;
+  private readonly demoHooks: DemoSimulatorHooks | undefined;
+  private persistToDatabase: boolean;
+
+  private providerStatus: ProviderConnectionStatus;
+  private lastSuccessfulSyncAt: string | null = null;
+  private lastAttemptAt: string | null = null;
+  private errorMessage: string | null = null;
+  private isStale = false;
+  private demoFallbackActive: boolean;
+  private rateLimitRemaining: number | null = null;
+
+  private liveMatchesCache: NormalizedLiveMatch[] = [];
+  private matchDetailCache = new Map<string, NormalizedMatchDetail>();
+  private scorecardCache = new Map<string, NormalizedScorecard>();
+  private commentaryCache = new Map<string, NormalizedCommentary>();
+  private syncInFlight: Promise<void> | null = null;
+
+  constructor(options: CricketDataServiceOptions) {
+    this.provider = options.provider;
+    this.syncIntervalMs = options.syncIntervalMs;
+    this.demoHooks = options.demoHooks;
+    this.persistToDatabase = options.persistToDatabase ?? false;
+
+    if (this.provider.isConfigured()) {
+      this.providerStatus = 'HEALTHY';
+      this.demoFallbackActive = false;
+    } else {
+      this.providerStatus = 'UNCONFIGURED';
+      this.demoFallbackActive = true;
+      this.errorMessage =
+        'No cricket data API credentials configured. Set CRICKET_API_TOKEN in server/.env to enable real live matches.';
+    }
+  }
+
+  public setDatabasePersistence(enabled: boolean): void {
+    this.persistToDatabase = enabled;
+  }
+
+  /**
+   * Executes one centralized sync cycle (single-flight protected).
+   */
+  public async syncLiveMatches(): Promise<void> {
+    if (this.syncInFlight) {
+      return this.syncInFlight;
+    }
+
+    this.syncInFlight = this.executeSync().finally(() => {
+      this.syncInFlight = null;
+    });
+
+    return this.syncInFlight;
+  }
+
+  private async executeSync(): Promise<void> {
+    this.lastAttemptAt = new Date().toISOString();
+
+    if (!this.provider.isConfigured()) {
+      this.providerStatus = 'UNCONFIGURED';
+      this.demoFallbackActive = true;
+      this.isStale = false;
+      this.errorMessage =
+        'No cricket data API credentials configured. Set CRICKET_API_TOKEN in server/.env to enable real live matches.';
+      await this.demoHooks?.resume();
+      return;
+    }
+
+    try {
+      const result = await this.provider.fetchLiveMatches();
+      this.rateLimitRemaining = result.rateLimitRemaining;
+      this.lastSuccessfulSyncAt = new Date().toISOString();
+      this.errorMessage = null;
+      this.isStale = false;
+      this.providerStatus = 'HEALTHY';
+
+      // Strictly keep ONLY active LIVE matches in the live listing.
+      const onlyLive = result.data.filter((match) => match.status === 'LIVE');
+      this.liveMatchesCache = onlyLive;
+
+      if (onlyLive.length > 0) {
+        this.demoFallbackActive = false;
+        await this.demoHooks?.pause();
+
+        if (this.persistToDatabase) {
+          await this.persistMatchesSafely(onlyLive);
+        }
+      } else {
+        // Provider succeeded with zero currently live matches -> allow demo fallback.
+        this.demoFallbackActive = true;
+        await this.demoHooks?.resume();
+      }
+    } catch (error) {
+      const isRateLimited = error instanceof ProviderRequestError && error.isRateLimited;
+      this.providerStatus = isRateLimited ? 'RATE_LIMITED' : 'ERROR';
+      this.errorMessage =
+        error instanceof ProviderRequestError
+          ? error.message
+          : 'Unable to synchronize live cricket matches right now.';
+
+      if (this.liveMatchesCache.length > 0) {
+        // Keep last valid real matches with an explicit stale indicator.
+        // Do NOT silently replace real matches with demo scores.
+        this.isStale = true;
+        this.demoFallbackActive = false;
+      } else {
+        this.isStale = false;
+        this.demoFallbackActive = false;
+      }
+    }
+  }
+
+  private async persistMatchesSafely(matches: NormalizedLiveMatch[]): Promise<void> {
+    for (const match of matches) {
+      try {
+        await prisma.match.upsert({
+          where: {
+            provider_externalId: {
+              provider: match.provider,
+              externalId: match.externalId,
+            },
+          },
+          create: {
+            title: match.title,
+            teamA: match.teamA.name,
+            teamB: match.teamB.name,
+            status: MatchStatus.LIVE,
+            venue: match.venue ?? 'TBD',
+            currentInnings: match.currentInnings,
+            source: MatchSource.PROVIDER,
+            provider: match.provider,
+            externalId: match.externalId,
+            tournament: match.tournament,
+            format: match.format,
+            statusText: match.statusText,
+            lastSyncedAt: new Date(match.lastSyncedAt),
+          },
+          update: {
+            title: match.title,
+            teamA: match.teamA.name,
+            teamB: match.teamB.name,
+            status: MatchStatus.LIVE,
+            venue: match.venue ?? 'TBD',
+            currentInnings: match.currentInnings,
+            tournament: match.tournament,
+            format: match.format,
+            statusText: match.statusText,
+            lastSyncedAt: new Date(match.lastSyncedAt),
+          },
+        });
+      } catch (error) {
+        const reason =
+          error instanceof Error ? error.message.split('\n').filter(Boolean).pop() : String(error);
+        console.warn(
+          `[CricketData] Skipped DB upsert for ${match.provider}:${match.externalId}: ${reason}`
+        );
+      }
+    }
+  }
+
+  public getStatus(): CricketDataStatusDTO {
+    return {
+      provider: this.provider.name,
+      providerStatus: this.providerStatus,
+      credentialsConfigured: this.provider.isConfigured(),
+      lastSuccessfulSyncAt: this.lastSuccessfulSyncAt,
+      lastAttemptAt: this.lastAttemptAt,
+      liveMatchCount: this.liveMatchesCache.length,
+      demoFallbackActive: this.demoFallbackActive,
+      isStale: this.isStale,
+      syncIntervalMs: this.syncIntervalMs,
+      errorMessage: this.errorMessage,
+      rateLimitRemaining: this.rateLimitRemaining,
+    };
+  }
+
+  public getLiveMatchesResponse(): LiveMatchesApiResponse {
+    let source: LiveMatchesApiResponse['source'];
+
+    if (this.liveMatchesCache.length > 0 && !this.isStale) {
+      source = 'provider';
+    } else if (this.liveMatchesCache.length > 0 && this.isStale) {
+      source = 'stale_provider';
+    } else if (this.demoFallbackActive) {
+      source = 'demo_fallback';
+    } else {
+      source = 'error';
+    }
+
+    return {
+      source,
+      providerStatus: this.providerStatus,
+      demoFallbackActive: this.demoFallbackActive,
+      isStale: this.isStale,
+      lastSuccessfulSyncAt: this.lastSuccessfulSyncAt,
+      errorMessage: this.errorMessage,
+      // Never mix demo match into the real live matches array.
+      matches: this.liveMatchesCache,
+    };
+  }
+
+  public async getMatchDetails(externalId: string): Promise<NormalizedMatchDetail> {
+    if (!this.provider.isConfigured()) {
+      throw new AppError(
+        'Cricket data provider credentials are not configured on the server',
+        503
+      );
+    }
+
+    try {
+      const result = await this.provider.fetchMatchDetails(externalId);
+      this.rateLimitRemaining = result.rateLimitRemaining;
+
+      if (!result.data) {
+        throw new AppError(`Match not found: ${externalId}`, 404);
+      }
+
+      this.matchDetailCache.set(externalId, result.data);
+      return result.data;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      const cached = this.matchDetailCache.get(externalId);
+      if (cached) return cached;
+      if (error instanceof ProviderRequestError) {
+        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
+      }
+      throw new AppError('Unable to load match details from provider', 502);
+    }
+  }
+
+  public async getScorecard(externalId: string): Promise<NormalizedScorecard> {
+    if (!this.provider.isConfigured()) {
+      throw new AppError(
+        'Cricket data provider credentials are not configured on the server',
+        503
+      );
+    }
+
+    try {
+      const result = await this.provider.fetchScorecard(externalId);
+      this.rateLimitRemaining = result.rateLimitRemaining;
+
+      if (!result.data) {
+        throw new AppError(`Scorecard not found for match: ${externalId}`, 404);
+      }
+
+      this.scorecardCache.set(externalId, result.data);
+      return result.data;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      const cached = this.scorecardCache.get(externalId);
+      if (cached) return cached;
+      if (error instanceof ProviderRequestError) {
+        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
+      }
+      throw new AppError('Unable to load scorecard from provider', 502);
+    }
+  }
+
+  public async getCommentary(externalId: string): Promise<NormalizedCommentary> {
+    if (!this.provider.isConfigured()) {
+      throw new AppError(
+        'Cricket data provider credentials are not configured on the server',
+        503
+      );
+    }
+
+    try {
+      const result = await this.provider.fetchCommentary(externalId);
+      this.rateLimitRemaining = result.rateLimitRemaining;
+
+      if (!result.data) {
+        throw new AppError(`Commentary not found for match: ${externalId}`, 404);
+      }
+
+      this.commentaryCache.set(externalId, result.data);
+      return result.data;
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      const cached = this.commentaryCache.get(externalId);
+      if (cached) return cached;
+      if (error instanceof ProviderRequestError) {
+        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
+      }
+      throw new AppError('Unable to load commentary from provider', 502);
+    }
+  }
+}

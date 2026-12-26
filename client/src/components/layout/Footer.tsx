@@ -6,7 +6,21 @@ export function Footer() {
           <span className="font-semibold text-slate-300">KRIKBUZZ LIVE</span> — Real-Time Cricket
           Match Centre
         </p>
-        <p>Foundation Milestone · Demo preview data shown where indicated</p>
+        <p className="flex flex-wrap items-center justify-center gap-2">
+          <span>
+            Live scores{' '}
+            <a
+              href="https://sportscore.com/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-emerald-400 underline decoration-emerald-500/40 underline-offset-2 transition hover:text-emerald-300"
+            >
+              Powered by SportScore
+            </a>
+          </span>
+          <span className="text-slate-700">·</span>
+          <span>Demo data labeled where shown</span>
+        </p>
       </div>
     </footer>
   );

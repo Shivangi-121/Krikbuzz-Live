@@ -25,6 +25,11 @@ enum MatchStatus {
   COMPLETED
 }
 
+enum MatchSource {
+  DEMO
+  PROVIDER
+}
+
 enum ExtraType {
   WIDE
   NO_BALL
@@ -83,6 +88,13 @@ model Match {
   status         MatchStatus @default(UPCOMING)
   venue          String
   currentInnings Int         @default(1)
+  source         MatchSource @default(DEMO)
+  provider       String?
+  externalId     String?
+  tournament     String?
+  format         String?
+  statusText     String?
+  lastSyncedAt   DateTime?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
 
@@ -91,6 +103,8 @@ model Match {
   predictions  Prediction[]
   chatMessages ChatMessage[]
 
+  @@unique([provider, externalId])
+  @@index([source, status])
   @@index([status])
   @@index([createdAt])
   @@map("matches")
@@ -133,13 +147,18 @@ model Ball {
   isLegal     Boolean     @default(true)
   isWicket    Boolean     @default(false)
   wicketType  WicketType?
-  commentary  String?
-  createdAt   DateTime    @default(now())
+  commentary       String?
+  /// Optional provider event identifier used for deduplicating synced deliveries.
+  externalEventId  String?
+  /// Indicates whether commentary came from an official provider ("provider") or is unset.
+  commentarySource String?
+  createdAt        DateTime @default(now())
 
   match   Match   @relation(fields: [matchId], references: [id], onDelete: Cascade)
   innings Innings @relation(fields: [inningsId], references: [id], onDelete: Cascade)
 
   @@unique([matchId, seq])
+  @@unique([matchId, externalEventId])
   @@index([inningsId, seq])
   @@index([matchId, createdAt])
   @@map("balls")

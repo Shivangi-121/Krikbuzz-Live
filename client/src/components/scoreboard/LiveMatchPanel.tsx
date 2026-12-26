@@ -1,4 +1,4 @@
-import { AlertCircle, MapPin, Radio, RefreshCw } from 'lucide-react';
+import { AlertCircle, MapPin, RefreshCw } from 'lucide-react';
 import type { BallEvent, MatchSummary } from '../../types/match';
 import { Badge } from '../ui/Badge';
 
@@ -107,11 +107,8 @@ export function LiveMatchPanel({
       {/* Top metadata row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="yellow">DEMO MATCH – SIMULATED LIVE SCORES</Badge>
           {getStatusBadge(match.status)}
-          <Badge variant="slate">
-            <Radio className="h-3 w-3 text-emerald-400" />
-            Persisted Backend Data
-          </Badge>
           <span className="text-xs font-medium text-slate-400">{match.title}</span>
         </div>
         <span className="font-mono text-[11px] text-slate-400">

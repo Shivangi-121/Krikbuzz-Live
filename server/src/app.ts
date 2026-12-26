@@ -3,13 +3,19 @@ import express, { Application, Request, Response } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
+import { createCricketDataRouter } from './modules/cricket-data/cricketData.routes';
+import type { CricketDataService } from './modules/cricket-data/cricketData.service';
 import { matchRouter } from './modules/matches/match.routes';
+
+export interface CreateAppOptions {
+  cricketDataService?: CricketDataService;
+}
 
 /**
  * Creates and configures the Express application instance.
  * Kept separate from server startup so it can be tested or reused cleanly.
  */
-export function createApp(): Application {
+export function createApp(options: CreateAppOptions = {}): Application {
   const app = express();
 
   // Security headers
@@ -33,6 +39,11 @@ export function createApp(): Application {
 
   // Match & ball routes
   app.use('/api/matches', matchRouter);
+
+  // External real-world cricket data & fallback status routes
+  if (options.cricketDataService) {
+    app.use('/api/cricket', createCricketDataRouter(options.cricketDataService));
+  }
 
   // Unmatched routes & centralized error handling
   app.use(notFoundHandler);

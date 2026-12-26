@@ -1,16 +1,19 @@
-import { Bot, Flame, ShieldCheck, Trophy, Tv } from 'lucide-react';
+import { AlertCircle, Bot, Flame, ShieldCheck, Trophy, Tv } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { DataFreshnessBar } from '../components/scoreboard/DataFreshnessBar';
+import { LiveMatchCard } from '../components/scoreboard/LiveMatchCard';
 import { LiveMatchPanel } from '../components/scoreboard/LiveMatchPanel';
 import { ScoreboardPreview } from '../components/scoreboard/ScoreboardPreview';
 import { Badge } from '../components/ui/Badge';
 import { DEMO_FEATURED_MATCH } from '../data/demoMatch';
+import { useCricketLiveFeed } from '../hooks/useCricketLiveFeed';
 import { useLiveMatchPolling } from '../hooks/useLiveMatchPolling';
 import { useConnectionStore } from '../store/useConnectionStore';
 
 const UPCOMING_PILLARS = [
   {
     title: 'Live Match Centre',
-    description: 'Ball-by-ball telemetry, wagon wheels, and WebSocket broadcast feeds.',
+    description: 'Ball-by-ball telemetry, scorecards, and real-time match insights.',
     to: '/matches',
     icon: Tv,
   },
@@ -35,8 +38,15 @@ const UPCOMING_PILLARS = [
 ];
 
 export function HomePage() {
-  const status = useConnectionStore((state) => state.status);
-  const liveState = useLiveMatchPolling('demo');
+  const apiHealthStatus = useConnectionStore((state) => state.status);
+  const { status: cricketStatus, liveFeed, loading: feedLoading, error: feedError } =
+    useCricketLiveFeed();
+
+  // Demo match polling is only displayed when backend sets demoFallbackActive = true.
+  const demoState = useLiveMatchPolling('demo');
+  const realMatches = liveFeed?.matches ?? [];
+  const showRealMatches = realMatches.length > 0;
+  const showDemoFallback = !showRealMatches && liveFeed?.demoFallbackActive === true;
 
   return (
     <div className="mx-auto max-w-7xl space-y-10 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
@@ -44,10 +54,12 @@ export function HomePage() {
       <section className="relative overflow-hidden rounded-3xl border border-slate-800/90 bg-gradient-to-br from-[#0d182d] via-[#091121] to-[#070c17] p-6 sm:p-10">
         <div className="max-w-3xl space-y-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <Badge variant="green">Milestone 3 · Live Polling</Badge>
+            <Badge variant={showRealMatches ? 'green' : 'yellow'}>
+              {showRealMatches ? 'Live Provider Feed' : 'Real-Time Cricket Hub'}
+            </Badge>
             <Badge variant="slate">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              API Health: {status}
+              API Health: {apiHealthStatus}
             </Badge>
           </div>
           <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl lg:text-5xl">
@@ -58,17 +70,17 @@ export function HomePage() {
           </h1>
           <p className="max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
             Welcome to <span className="font-semibold text-white">Krikbuzz Live</span> — a
-            sports-tech cricket match centre engineered for live telemetry, fan predictions, and
-            AI-assisted match analysis.
+            sports-tech cricket match centre displaying original live scores from the configured
+            provider, with simulated demo fallback only when no live matches are active.
           </p>
         </div>
       </section>
 
-      {/* LIVE MATCHES Section (Real backend data via temporary 2s polling) */}
+      {/* LIVE MATCHES Section */}
       <section aria-labelledby="live-matches-heading" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]" />
+            <span className="h-2.5 w-2.5 rounded-full bg-yellow-400 shadow-[0_0_10px_rgba(250,204,21,0.9)]" />
             <h2
               id="live-matches-heading"
               className="text-lg font-extrabold tracking-wide text-white uppercase sm:text-xl"
@@ -77,17 +89,77 @@ export function HomePage() {
             </h2>
           </div>
           <span className="text-xs font-medium text-slate-400">
-            GET /api/matches · Temporary 2s polling (WebSockets next milestone)
+            {showRealMatches
+              ? `Showing ${realMatches.length} real-world live ${
+                  realMatches.length === 1 ? 'match' : 'matches'
+                }`
+              : showDemoFallback
+              ? 'Demo fallback active — no real live matches currently shown'
+              : 'Checking live cricket feed'}
           </span>
         </div>
 
-        <LiveMatchPanel
-          match={liveState.activeMatch}
-          balls={liveState.balls}
-          loading={liveState.loading}
-          error={liveState.error}
-          lastUpdatedAt={liveState.lastUpdatedAt}
-        />
+        <DataFreshnessBar status={cricketStatus} />
+
+        {feedLoading ? (
+          <div className="rounded-2xl border border-slate-800 bg-[#0b1324] p-6 text-sm text-slate-400">
+            Loading live matches...
+          </div>
+        ) : feedError ? (
+          <div className="rounded-2xl border border-rose-500/30 bg-[#140e19] p-6">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 h-5 w-5 text-rose-400" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-rose-200">
+                  Unable to Reach Cricket Data Endpoint
+                </p>
+                <p className="text-xs text-slate-400">{feedError}</p>
+              </div>
+            </div>
+          </div>
+        ) : showRealMatches ? (
+          <div className="grid gap-5 md:grid-cols-2">
+            {realMatches.map((match) => (
+              <LiveMatchCard
+                key={`${match.provider}-${match.externalId}`}
+                match={match}
+                isStale={liveFeed?.isStale}
+              />
+            ))}
+          </div>
+        ) : showDemoFallback ? (
+          <div className="space-y-3">
+            {cricketStatus?.providerStatus === 'UNCONFIGURED' && (
+              <div className="rounded-xl border border-yellow-400/30 bg-yellow-400/10 px-4 py-2.5 text-xs text-yellow-200">
+                Real cricket API credentials are not configured yet (`CRICKET_API_TOKEN` in{' '}
+                <code className="font-mono">server/.env</code>). Showing the clearly labeled demo
+                fallback below until a provider key is configured.
+              </div>
+            )}
+            <LiveMatchPanel
+              match={demoState.activeMatch}
+              balls={demoState.balls}
+              loading={demoState.loading}
+              error={demoState.error}
+              lastUpdatedAt={demoState.lastUpdatedAt}
+            />
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-rose-500/30 bg-[#140e19] p-6">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 h-5 w-5 text-rose-400" />
+              <div className="space-y-1">
+                <p className="text-sm font-bold text-rose-200">
+                  Cricket Data Provider Error
+                </p>
+                <p className="text-xs text-slate-400">
+                  {liveFeed?.errorMessage ??
+                    'The cricket data provider is temporarily unavailable. Demo scores are not substituted for provider errors.'}
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Static Layout Placeholder + Roadmap Grid */}

@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MainLayout } from './components/layout/MainLayout';
 import { useBackendHealth } from './hooks/useBackendHealth';
 import { HomePage } from './pages/HomePage';
+import { MatchCentrePage } from './pages/MatchCentrePage';
 import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
 
 export function App() {
@@ -12,6 +13,7 @@ export function App() {
       <MainLayout>
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/matches/:id" element={<MatchCentrePage />} />
           <Route
             path="/matches"
             element={
