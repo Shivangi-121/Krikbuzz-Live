@@ -19,6 +19,10 @@ import {
   InMemoryChatRateLimiter,
   RedisChatRateLimiter,
 } from './modules/chat/chatRateLimiter';
+import {
+  InMemorySlidingWindowRateLimiter,
+  RedisSlidingWindowRateLimiter,
+} from './utils/rateLimiter';
 import { PrismaChatRepository } from './modules/chat/prismaChat.repository';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
 import { RedisCricketDataCacheStore } from './modules/cricket-data/cricketData.cache';
@@ -37,6 +41,7 @@ import { PlayerResearchService } from './modules/player-enrichment/playerResearc
 import type { WebResearchClient } from './modules/player-enrichment/researchClient.interface';
 import { AppError } from './middleware/errorHandler';
 import { assertAndAdvanceFence } from './utils/fencing';
+import { createGracefulShutdown } from './utils/shutdown';
 import { BallSimulator } from './simulator/ballSimulator';
 import {
   LeaderElector,
@@ -319,11 +324,45 @@ async function bootstrap(): Promise<void> {
   const authService = new AuthService(new PrismaUserRepository(prisma), jwtSecret);
   const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
   const chatRateLimiter = redisBundle
-    ? new RedisChatRateLimiter(redisBundle.commandClient)
+    ? new RedisChatRateLimiter(redisBundle.commandClient, {
+        failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
+      })
     : new InMemoryChatRateLimiter();
+  const chatPreModerationLimiter = redisBundle
+    ? new RedisSlidingWindowRateLimiter(redisBundle.commandClient, {
+        keyPrefix: 'krikbuzz:ratelimit:chat-mod',
+        maxRequests: env.CHAT_PREMOD_RATE_MAX,
+        windowMs: env.CHAT_PREMOD_RATE_WINDOW_MS,
+        failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
+      })
+    : new InMemorySlidingWindowRateLimiter(
+        env.CHAT_PREMOD_RATE_MAX,
+        env.CHAT_PREMOD_RATE_WINDOW_MS
+      );
+  const askRateLimiter = redisBundle
+    ? new RedisSlidingWindowRateLimiter(redisBundle.commandClient, {
+        keyPrefix: 'krikbuzz:ratelimit:ask',
+        maxRequests: env.AI_ASK_RATE_MAX,
+        windowMs: env.AI_ASK_RATE_WINDOW_MS,
+        failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
+      })
+    : new InMemorySlidingWindowRateLimiter(env.AI_ASK_RATE_MAX, env.AI_ASK_RATE_WINDOW_MS);
+  const enrichmentRefreshRateLimiter = redisBundle
+    ? new RedisSlidingWindowRateLimiter(redisBundle.commandClient, {
+        keyPrefix: 'krikbuzz:ratelimit:enrichment-refresh',
+        maxRequests: env.ENRICHMENT_REFRESH_RATE_MAX,
+        windowMs: env.ENRICHMENT_REFRESH_RATE_WINDOW_MS,
+        failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
+      })
+    : new InMemorySlidingWindowRateLimiter(
+        env.ENRICHMENT_REFRESH_RATE_MAX,
+        env.ENRICHMENT_REFRESH_RATE_WINDOW_MS
+      );
+
   const chatService = new ChatService({
     repository: new PrismaChatRepository(prisma),
     rateLimiter: chatRateLimiter,
+    preModerationLimiter: chatPreModerationLimiter,
     groq: groqClient,
   });
 
@@ -332,6 +371,30 @@ const app = createApp({
     matchAssistantService,
     playerResearchService,
     playerEnrichmentAdminToken: env.PLAYER_ENRICHMENT_ADMIN_TOKEN,
+    askRateLimiter,
+    enrichmentRefreshRateLimiter,
+    trustProxy: env.TRUST_PROXY,
+    readinessCheck: async () => {
+      let database: 'ok' | 'unavailable' = 'unavailable';
+      try {
+        await prisma.$queryRaw`SELECT 1`;
+        database = 'ok';
+      } catch {
+        database = 'unavailable';
+      }
+
+      const redisRequired = Boolean(env.REDIS_URL) || (env.REDIS_REQUIRED ?? env.NODE_ENV === 'production');
+      let redis: 'ok' | 'unavailable' | 'disabled' = 'disabled';
+      if (redisBundle) {
+        const ping = await redisBundle.ping();
+        redis = ping.ok ? 'ok' : 'unavailable';
+      } else if (redisRequired) {
+        redis = 'unavailable';
+      }
+
+      const ready = database === 'ok' && (redis === 'ok' || (!redisRequired && redis === 'disabled'));
+      return { ready, checks: { database, redis } };
+    },
     authService,
     jwtSecret,
     predictionService,
@@ -406,35 +469,61 @@ const app = createApp({
     }
   });
 
-  let shuttingDown = false;
-  const shutdown = (signal: string): void => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+  const shutdown = createGracefulShutdown({
+    timeoutMs: env.SHUTDOWN_TIMEOUT_MS,
+    steps: [
+      {
+        name: 'http-server-stop-accepting',
+        run: () =>
+          new Promise<void>((resolve) => {
+            server.close(() => resolve());
+          }),
+      },
+      {
+        name: 'redis-status-unsubscribe',
+        run: () => {
+          unsubscribeRedisStatus?.();
+          unsubscribeRedisStatus = null;
+        },
+      },
+      {
+        name: 'leader-electors',
+        run: async () => {
+          await Promise.allSettled([
+            cricketSyncLeaderElector ? cricketSyncLeaderElector.stop() : Promise.resolve(),
+            leaderElector ? leaderElector.stop() : Promise.resolve(),
+          ]);
+        },
+      },
+      {
+        name: 'schedulers-and-simulator',
+        run: async () => {
+          await Promise.allSettled([cricketScheduler.stop(), simulator.stop()]);
+        },
+      },
+      {
+        name: 'socket-io',
+        run: async () => {
+          if (socketHub) await socketHub.close();
+        },
+      },
+      {
+        name: 'redis',
+        run: async () => {
+          if (redisBundle) await redisBundle.close();
+        },
+      },
+      {
+        name: 'postgres',
+        run: async () => {
+          await disconnectDatabase();
+        },
+      },
+    ],
+  });
 
-    unsubscribeRedisStatus?.();
-    unsubscribeRedisStatus = null;
-
-    Promise.allSettled([
-      cricketSyncLeaderElector ? cricketSyncLeaderElector.stop() : Promise.resolve(),
-      cricketScheduler.stop(),
-      leaderElector ? leaderElector.stop() : Promise.resolve(),
-      simulator.stop(),
-      socketHub ? socketHub.close() : Promise.resolve(),
-      redisBundle ? redisBundle.close() : Promise.resolve(),
-    ]).finally(() => {
-      server.close(() => {
-        console.log('HTTP server closed.');
-        disconnectDatabase()
-          .then(() => console.log('[Database] Disconnected.'))
-          .catch((error: unknown) => console.error('[Database] Error during disconnect:', error))
-          .finally(() => process.exit(0));
-      });
-    });
-  };
-
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
 void bootstrap();

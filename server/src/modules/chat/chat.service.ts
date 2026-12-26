@@ -100,22 +100,27 @@ export function runRuleModeration(text: string): ModerationResult {
 export interface ChatServiceOptions {
   repository?: ChatRepository;
   rateLimiter?: ChatRateLimiter;
+  /** Cheap distributed limiter checked BEFORE invoking Groq moderation to prevent cost amplification. */
+  preModerationLimiter?: ChatRateLimiter;
   groq?: GroqClient;
 }
 
 export class ChatService {
   private readonly repository: ChatRepository;
   private readonly rateLimiter: ChatRateLimiter;
+  private readonly preModerationLimiter: ChatRateLimiter | undefined;
   private readonly groq: GroqClient | undefined;
 
   constructor(optionsOrGroq?: ChatServiceOptions | GroqClient) {
     if (optionsOrGroq && 'createChatCompletion' in optionsOrGroq) {
       this.repository = new InMemoryChatRepository();
       this.rateLimiter = new InMemoryChatRateLimiter();
+      this.preModerationLimiter = undefined;
       this.groq = optionsOrGroq;
     } else {
       this.repository = optionsOrGroq?.repository ?? new InMemoryChatRepository();
       this.rateLimiter = optionsOrGroq?.rateLimiter ?? new InMemoryChatRateLimiter();
+      this.preModerationLimiter = optionsOrGroq?.preModerationLimiter;
       this.groq = optionsOrGroq?.groq;
     }
   }
@@ -165,7 +170,18 @@ export class ChatService {
     userName: string;
     text: string;
   }): Promise<ChatMessageDTO> {
-    // Moderate BEFORE consuming a rate-limit slot so rejected messages do not count.
+    // Cheap pre-moderation cap checked BEFORE invoking Groq to block abuse/cost amplification.
+    if (this.preModerationLimiter) {
+      const preMod = await this.preModerationLimiter.consume(input.userId);
+      if (!preMod.allowed) {
+        throw new AppError(
+          'Rate limit exceeded: too many chat attempts. Please slow down.',
+          429
+        );
+      }
+    }
+
+    // Moderate BEFORE consuming the accepted-message quota so rejected messages do not count.
     const moderation = await this.moderateMessage(input.text);
     if (!moderation.allowed) {
       throw new AppError(moderation.reason ?? 'Message rejected by moderation', 422);

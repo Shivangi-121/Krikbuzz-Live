@@ -1,6 +1,10 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import { NextFunction, Request, Response, Router } from 'express';
-import { z } from 'zod';
+import {
+  createRateLimitMiddleware,
+  InMemorySlidingWindowRateLimiter,
+  type DistributedRateLimiter,
+} from '../../utils/rateLimiter';
 import { AppError } from '../../middleware/errorHandler';
 import type { CricketDataService } from '../cricket-data/cricketData.service';
 import type { PlayerResearchService } from './playerResearch.service';
@@ -15,6 +19,7 @@ export function safeTokenEquals(provided: string, expected: string): boolean {
   return timingSafeEqual(providedDigest, expectedDigest);
 }
 
+import { z } from 'zod';
 const matchIdParamSchema = z.object({
   id: z.string().trim().min(1, 'Match ID is required'),
 });
@@ -22,32 +27,21 @@ const matchIdParamSchema = z.object({
 const REFRESH_WINDOW_MS = 60_000;
 const REFRESH_MAX_REQUESTS = 5;
 
-function createRefreshRateLimiter() {
-  const buckets = new Map<string, number[]>();
-
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    const key = req.ip || 'unknown';
-    const now = Date.now();
-    const recent = (buckets.get(key) ?? []).filter((ts) => now - ts < REFRESH_WINDOW_MS);
-    if (recent.length >= REFRESH_MAX_REQUESTS) {
-      next(new AppError('Too many enrichment refresh requests. Try again shortly.', 429));
-      return;
-    }
-    recent.push(now);
-    buckets.set(key, recent);
-    next();
-  };
-}
-
 export interface PlayerEnrichmentRouterOptions {
   cricketDataService: CricketDataService;
   playerResearchService: PlayerResearchService;
   adminToken: string | undefined;
+  /** Shared Redis-backed limiter in production; falls back to in-memory only when omitted in dev/tests. */
+  refreshRateLimiter?: DistributedRateLimiter;
 }
 
 export function createPlayerEnrichmentRouter(options: PlayerEnrichmentRouterOptions): Router {
   const router = Router({ mergeParams: true });
-  const rateLimitRefresh = createRefreshRateLimiter();
+  const rateLimitRefresh = createRateLimitMiddleware(
+    options.refreshRateLimiter ??
+      new InMemorySlidingWindowRateLimiter(REFRESH_MAX_REQUESTS, REFRESH_WINDOW_MS),
+    { errorMessage: 'Too many enrichment refresh requests. Try again shortly.' }
+  );
 
   const requireAdmin = (req: Request, _res: Response, next: NextFunction): void => {
     const expectedToken = options.adminToken?.trim();

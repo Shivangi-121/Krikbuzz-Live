@@ -1,6 +1,11 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
+import {
+  createRateLimitMiddleware,
+  InMemorySlidingWindowRateLimiter,
+  type DistributedRateLimiter,
+} from '../../utils/rateLimiter';
 import type { CricketDataService } from '../cricket-data/cricketData.service';
 import { buildVerifiedMatchFacts, type MatchAssistantService } from './matchAssistant.service';
 
@@ -19,34 +24,16 @@ const askBodySchema = z.object({
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 15;
 
-/**
- * Simple in-memory per-IP rate limiter for Ask the Match endpoint.
- */
-function createRateLimiter() {
-  const buckets = new Map<string, number[]>();
-
-  return (req: Request, _res: Response, next: NextFunction): void => {
-    const key = req.ip || 'unknown';
-    const now = Date.now();
-    const recent = (buckets.get(key) ?? []).filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
-
-    if (recent.length >= RATE_LIMIT_MAX_REQUESTS) {
-      next(new AppError('Too many questions. Please wait a minute and try again.', 429));
-      return;
-    }
-
-    recent.push(now);
-    buckets.set(key, recent);
-    next();
-  };
-}
-
 export function createAskTheMatchRouter(
   cricketDataService: CricketDataService,
-  assistant: MatchAssistantService
+  assistant: MatchAssistantService,
+  limiter?: DistributedRateLimiter
 ): Router {
   const router = Router({ mergeParams: true });
-  const rateLimiter = createRateLimiter();
+  const rateLimiter = createRateLimitMiddleware(
+    limiter ?? new InMemorySlidingWindowRateLimiter(RATE_LIMIT_MAX_REQUESTS, RATE_LIMIT_WINDOW_MS),
+    { errorMessage: 'Too many questions. Please wait a minute and try again.' }
+  );
 
   /**
    * POST /api/cricket/matches/:id/ask

@@ -15,17 +15,30 @@ import type { CricketDataService } from './modules/cricket-data/cricketData.serv
 import { matchRouter } from './modules/matches/match.routes';
 import { createPlayerEnrichmentRouter } from './modules/player-enrichment/playerEnrichment.routes';
 import type { PlayerResearchService } from './modules/player-enrichment/playerResearch.service';
+import type { DistributedRateLimiter } from './utils/rateLimiter';
 import {
   createLeaderboardRouter,
   createPredictionRouter,
 } from './modules/predictions/prediction.routes';
 import type { PredictionService } from './modules/predictions/prediction.service';
 
+export interface ReadinessReport {
+  ready: boolean;
+  checks: {
+    database: 'ok' | 'unavailable';
+    redis: 'ok' | 'unavailable' | 'disabled';
+  };
+}
+
 export interface CreateAppOptions {
   cricketDataService?: CricketDataService;
   matchAssistantService?: MatchAssistantService;
   playerResearchService?: PlayerResearchService;
   playerEnrichmentAdminToken?: string;
+  askRateLimiter?: DistributedRateLimiter;
+  enrichmentRefreshRateLimiter?: DistributedRateLimiter;
+  trustProxy?: boolean;
+  readinessCheck?: () => Promise<ReadinessReport>;
   authService?: AuthService;
   jwtSecret?: string;
   predictionService?: PredictionService;
@@ -48,6 +61,9 @@ export interface CreateAppOptions {
 export function createApp(options: CreateAppOptions = {}): Application {
   const app = express();
 
+  // Only honor X-Forwarded-For when explicitly behind a trusted reverse proxy.
+  app.set('trust proxy', options.trustProxy ?? env.TRUST_PROXY);
+
   // Security headers
   app.use(helmet());
 
@@ -62,9 +78,33 @@ export function createApp(options: CreateAppOptions = {}): Application {
   // Parse incoming JSON payloads
   app.use(express.json());
 
-  // Mandatory health-check endpoint
+  // Mandatory liveness endpoint (contract unchanged)
   app.get('/api/health', (_req: Request, res: Response) => {
     res.status(200).json({ status: 'ok' });
+  });
+
+  // Dependency readiness endpoint (checks PostgreSQL & required Redis without leaking secrets)
+  app.get('/api/ready', async (_req: Request, res: Response) => {
+    if (!options.readinessCheck) {
+      res.status(200).json({
+        status: 'ready',
+        checks: { database: 'ok', redis: 'disabled' },
+      });
+      return;
+    }
+
+    try {
+      const report = await options.readinessCheck();
+      res.status(report.ready ? 200 : 503).json({
+        status: report.ready ? 'ready' : 'not_ready',
+        checks: report.checks,
+      });
+    } catch {
+      res.status(503).json({
+        status: 'not_ready',
+        checks: { database: 'unavailable', redis: 'unavailable' },
+      });
+    }
   });
 
   const requireAuth = options.jwtSecret ? createRequireAuth(options.jwtSecret) : null;
@@ -110,7 +150,11 @@ export function createApp(options: CreateAppOptions = {}): Application {
   if (options.cricketDataService && options.matchAssistantService) {
     app.use(
       '/api/matches/:id/ask',
-      createAskTheMatchRouter(options.cricketDataService, options.matchAssistantService)
+      createAskTheMatchRouter(
+        options.cricketDataService,
+        options.matchAssistantService,
+        options.askRateLimiter
+      )
     );
   }
 
@@ -124,7 +168,11 @@ export function createApp(options: CreateAppOptions = {}): Application {
     if (options.matchAssistantService) {
       app.use(
         '/api/cricket/matches/:id/ask',
-        createAskTheMatchRouter(options.cricketDataService, options.matchAssistantService)
+        createAskTheMatchRouter(
+          options.cricketDataService,
+          options.matchAssistantService,
+          options.askRateLimiter
+        )
       );
     }
 
@@ -135,6 +183,7 @@ export function createApp(options: CreateAppOptions = {}): Application {
           cricketDataService: options.cricketDataService,
           playerResearchService: options.playerResearchService,
           adminToken: options.playerEnrichmentAdminToken,
+          refreshRateLimiter: options.enrichmentRefreshRateLimiter,
         })
       );
     }

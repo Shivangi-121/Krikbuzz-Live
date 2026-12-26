@@ -27,18 +27,28 @@ export interface SocketHubOptions {
   redisPubClient?: ManagedRedisClient;
   redisSubClient?: ManagedRedisClient;
   replayBalls?: AuthoritativeReplayFn;
+  maxRoomsPerSocket?: number;
+  maxReplayBuffer?: number;
 }
 
+export const MAX_ROOMS_PER_SOCKET = 20;
+export const MAX_REPLAY_LIVE_BUFFER = 500;
+export const MAX_HTTP_BUFFER_SIZE = 64 * 1024; // 64 KB
 const MAX_REPLAY_BUFFER = 200;
 const MAX_AUTHORITATIVE_REPLAY_LIMIT = 500;
+const MATCH_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
+
+/**
+ * Validates Socket.IO match IDs safely to prevent malformed or oversized room names.
+ */
+export function isValidMatchId(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && MATCH_ID_PATTERN.test(trimmed);
+}
 
 /**
  * Pure sequence & replay buffer manager (unit-testable without a network socket).
- * Guarantees strictly increasing sequence numbers and ordered replay with no duplicates.
- *
- * Used for single-instance tests and live-match/chat events. For persisted ball events
- * across horizontally scaled instances, SocketHub prefers the authoritative PostgreSQL
- * replay loader (`options.replayBalls`).
  */
 export class RealtimeEventBuffer {
   private seq = 0;
@@ -82,9 +92,6 @@ export class RealtimeEventBuffer {
     return event;
   }
 
-  /**
-   * Returns all buffered events with `seq > lastSeq` in strictly ascending order.
-   */
   public replaySince(lastSeq: number): SequencedRealtimeEvent[] {
     const safeSince = Number.isFinite(lastSeq) && lastSeq >= 0 ? Math.floor(lastSeq) : 0;
     return this.buffer
@@ -93,9 +100,6 @@ export class RealtimeEventBuffer {
   }
 }
 
-/**
- * Extracts an authoritative persisted ball sequence number when present on a payload.
- */
 function extractPersistedBallSeq(payload: unknown): number | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined;
   const record = payload as { ball?: { seq?: unknown }; seq?: unknown };
@@ -115,7 +119,7 @@ function extractPersistedBallSeq(payload: unknown): number | undefined {
 }
 
 /**
- * Deduplicates and orders replay events by strictly ascending sequence number.
+ * Deduplicates and orders events by strictly ascending sequence number.
  */
 export function mergeAndDedupeEvents(
   primary: SequencedRealtimeEvent[],
@@ -137,20 +141,82 @@ export function mergeAndDedupeEvents(
 }
 
 /**
+ * Bounded per-socket buffer used while async PostgreSQL replay is in flight.
+ * Ensures live events arriving mid-replay never overtake replayed events.
+ */
+export class SocketReplayBuffer {
+  private replaying = false;
+  private overflowed = false;
+  private readonly pending: SequencedRealtimeEvent[] = [];
+  private readonly maxBuffer: number;
+
+  constructor(maxBuffer = MAX_REPLAY_LIVE_BUFFER) {
+    this.maxBuffer = maxBuffer;
+  }
+
+  public get isReplaying(): boolean {
+    return this.replaying;
+  }
+
+  public get hasOverflowed(): boolean {
+    return this.overflowed;
+  }
+
+  public get size(): number {
+    return this.pending.length;
+  }
+
+  public begin(): void {
+    this.replaying = true;
+    this.overflowed = false;
+    this.pending.length = 0;
+  }
+
+  public push(event: SequencedRealtimeEvent): void {
+    if (!this.replaying) return;
+    if (this.pending.length >= this.maxBuffer) {
+      this.pending.shift();
+      this.overflowed = true;
+    }
+    this.pending.push(event);
+  }
+
+  public finish(
+    authoritative: SequencedRealtimeEvent[],
+    local: SequencedRealtimeEvent[],
+    since: number
+  ): { events: SequencedRealtimeEvent[]; overflowed: boolean } {
+    const merged = mergeAndDedupeEvents(
+      authoritative,
+      [...local, ...this.pending],
+      since
+    );
+    const overflowed = this.overflowed;
+    this.pending.length = 0;
+    this.replaying = false;
+    this.overflowed = false;
+    return { events: merged, overflowed };
+  }
+
+  public clear(): void {
+    this.pending.length = 0;
+    this.replaying = false;
+    this.overflowed = false;
+  }
+}
+
+/**
  * Socket.IO real-time broadcast hub for Krikbuzz Live.
- *
- * - Attaches `@socket.io/redis-adapter` when Redis pub/sub clients are provided so
- *   events emitted by one backend instance reach clients connected to any other instance.
- * - Uses PostgreSQL-backed authoritative replay (`replayBalls`) when configured so
- *   reconnecting clients recover every missed persisted ball regardless of target instance.
- * - Deduplicates replay vs live events so clients never observe duplicate or out-of-order seqs.
- * - Preserves `?matchId=<id>&since=<seq>` and `events:replay` contracts.
  */
 export class SocketHub {
   private readonly io: SocketIOServer;
   private readonly eventBuffer = new RealtimeEventBuffer();
   private readonly replayBalls: AuthoritativeReplayFn | undefined;
   private readonly redisAdapterEnabled: boolean;
+  private readonly maxRoomsPerSocket: number;
+  private readonly maxReplayBuffer: number;
+  private readonly socketReplayBuffers = new Map<string, SocketReplayBuffer>();
+  private closePromise: Promise<void> | null = null;
 
   constructor(
     httpServer: http.Server,
@@ -161,8 +227,12 @@ export class SocketHub {
       typeof pathOrOptions === 'string' ? { path: pathOrOptions } : pathOrOptions;
 
     this.replayBalls = options.replayBalls;
+    this.maxRoomsPerSocket = options.maxRoomsPerSocket ?? MAX_ROOMS_PER_SOCKET;
+    this.maxReplayBuffer = options.maxReplayBuffer ?? MAX_REPLAY_LIVE_BUFFER;
+
     this.io = new SocketIOServer(httpServer, {
       path: options.path ?? '/socket.io',
+      maxHttpBufferSize: MAX_HTTP_BUFFER_SIZE,
       cors: {
         origin: allowedOrigins,
         credentials: true,
@@ -178,6 +248,11 @@ export class SocketHub {
 
     this.io.on('connection', (socket) => {
       const sentKeys = new Set<string>();
+      const subscribedMatches = new Set<string>();
+      const replayBuffer = new SocketReplayBuffer(this.maxReplayBuffer);
+      this.socketReplayBuffers.set(socket.id, replayBuffer);
+
+      const rawEmit = socket.emit.bind(socket);
       const emitOnce = (event: SequencedRealtimeEvent): void => {
         const key = `${event.matchId ?? '*'}:${event.type}:${event.seq}`;
         if (sentKeys.has(key)) return;
@@ -186,32 +261,48 @@ export class SocketHub {
           const oldest = sentKeys.values().next().value;
           if (oldest) sentKeys.delete(oldest);
         }
-        socket.emit(event.type, event);
+        rawEmit(event.type, event);
+      };
+
+      const joinMatchSafely = (rawMatchId: unknown): string | null => {
+        if (!isValidMatchId(rawMatchId)) {
+          rawEmit('error:subscription', { message: 'Invalid match ID' });
+          return null;
+        }
+        const matchId = rawMatchId.trim();
+        if (!subscribedMatches.has(matchId) && subscribedMatches.size >= this.maxRoomsPerSocket) {
+          rawEmit('error:subscription', {
+            message: `Room subscription limit exceeded (max ${this.maxRoomsPerSocket})`,
+          });
+          return null;
+        }
+        subscribedMatches.add(matchId);
+        void socket.join(`match:${matchId}`);
+        return matchId;
       };
 
       // Auto-subscribe and auto-replay when client connects with ?matchId=<id>&since=<seq>
       const queryMatchId = socket.handshake.query.matchId;
       const querySince = socket.handshake.query.since;
-      if (typeof queryMatchId === 'string' && queryMatchId.trim().length > 0) {
-        const roomMatchId = queryMatchId.trim();
-        void socket.join(`match:${roomMatchId}`);
-        if (querySince !== undefined) {
+      if (queryMatchId !== undefined) {
+        const roomMatchId = joinMatchSafely(queryMatchId);
+        if (roomMatchId && querySince !== undefined) {
           const parsedSince = Number(querySince);
-          const safeSince = Number.isFinite(parsedSince) && parsedSince >= 0 ? Math.floor(parsedSince) : 0;
-          void this.performReplay(socket, roomMatchId, safeSince, emitOnce);
+          const safeSince =
+            Number.isFinite(parsedSince) && parsedSince >= 0 ? Math.floor(parsedSince) : 0;
+          void this.performReplay(socket, roomMatchId, safeSince, replayBuffer, emitOnce, rawEmit);
         }
       }
 
       socket.on('match:subscribe', (matchId: unknown) => {
-        if (typeof matchId === 'string' && matchId.trim().length > 0) {
-          void socket.join(`match:${matchId.trim()}`);
-        }
+        joinMatchSafely(matchId);
       });
 
       socket.on('match:unsubscribe', (matchId: unknown) => {
-        if (typeof matchId === 'string' && matchId.trim().length > 0) {
-          void socket.leave(`match:${matchId.trim()}`);
-        }
+        if (!isValidMatchId(matchId)) return;
+        const clean = matchId.trim();
+        subscribedMatches.delete(clean);
+        void socket.leave(`match:${clean}`);
       });
 
       socket.on('events:replay', (data: unknown) => {
@@ -222,15 +313,24 @@ export class SocketHub {
           typeof (data as { lastSeq?: unknown }).lastSeq === 'number'
             ? (data as { lastSeq: number }).lastSeq
             : 0;
-        const matchId =
+        const rawMatchId =
           typeof data === 'object' &&
           data !== null &&
-          'matchId' in data &&
-          typeof (data as { matchId?: unknown }).matchId === 'string'
-            ? (data as { matchId: string }).matchId.trim()
+          'matchId' in data
+            ? (data as { matchId?: unknown }).matchId
             : undefined;
+        const matchId = rawMatchId !== undefined && isValidMatchId(rawMatchId)
+          ? rawMatchId.trim()
+          : undefined;
 
-        void this.performReplay(socket, matchId, lastSeq, emitOnce);
+        void this.performReplay(socket, matchId, lastSeq, replayBuffer, emitOnce, rawEmit);
+      });
+
+      socket.on('disconnect', () => {
+        replayBuffer.clear();
+        this.socketReplayBuffers.delete(socket.id);
+        subscribedMatches.clear();
+        sentKeys.clear();
       });
     });
   }
@@ -239,9 +339,13 @@ export class SocketHub {
     socket: Socket,
     matchId: string | undefined,
     since: number,
-    emitOnce: (event: SequencedRealtimeEvent) => void
+    replayBuffer: SocketReplayBuffer,
+    emitOnce: (event: SequencedRealtimeEvent) => void,
+    rawEmit: (event: string, ...args: unknown[]) => boolean
   ): Promise<void> {
     const safeSince = Number.isFinite(since) && since >= 0 ? Math.floor(since) : 0;
+    replayBuffer.begin();
+
     const localMissed = this.eventBuffer
       .replaySince(safeSince)
       .filter((event) => !matchId || !event.matchId || event.matchId === matchId);
@@ -262,11 +366,46 @@ export class SocketHub {
       }
     }
 
-    if (!socket.connected) return;
+    if (!socket.connected) {
+      replayBuffer.clear();
+      return;
+    }
 
-    const merged = mergeAndDedupeEvents(authoritativeMissed, localMissed, safeSince);
-    for (const event of merged) {
+    const { events, overflowed } = replayBuffer.finish(authoritativeMissed, localMissed, safeSince);
+    for (const event of events) {
       emitOnce(event);
+    }
+    if (overflowed) {
+      rawEmit('replay:overflow', {
+        matchId,
+        message: 'Replay buffer overflowed; client should re-sync via GET /api/matches/:id/balls',
+      });
+    }
+  }
+
+  private routeEventToRoom(matchId: string, event: SequencedRealtimeEvent): void {
+    const roomName = `match:${matchId}`;
+    const room = this.io.sockets.adapter.rooms.get(roomName);
+    if (room) {
+      for (const socketId of room) {
+        const buffer = this.socketReplayBuffers.get(socketId);
+        if (buffer && buffer.isReplaying) {
+          buffer.push(event);
+        }
+      }
+    }
+    // Emit immediately to sockets NOT currently replaying (and propagate via Redis adapter).
+    const replayingIds = [...this.socketReplayBuffers.entries()]
+      .filter(([, buf]) => buf.isReplaying)
+      .map(([id]) => id);
+
+    let target = this.io.to(roomName);
+    for (const id of replayingIds) {
+      target = target.except(id);
+    }
+    target.emit(event.type, event);
+    if (event.type === 'ball') {
+      target.emit('match:ball', event);
     }
   }
 
@@ -296,18 +435,22 @@ export class SocketHub {
       matchId,
       explicitSeq
     );
-    this.io.to(`match:${matchId}`).emit('ball', event);
-    this.io.to(`match:${matchId}`).emit('match:ball', event);
+    this.routeEventToRoom(matchId, event);
     return event;
   }
 
   public broadcastChatMessage(matchId: string, payload: unknown): SequencedRealtimeEvent {
     const event = this.eventBuffer.append('chat:message', 'LIVE_PROVIDER', payload, matchId);
-    this.io.to(`match:${matchId}`).emit('chat:message', event);
+    this.routeEventToRoom(matchId, event);
     return event;
   }
 
   public async close(): Promise<void> {
-    await this.io.close();
+    if (!this.closePromise) {
+      this.socketReplayBuffers.forEach((b) => b.clear());
+      this.socketReplayBuffers.clear();
+      this.closePromise = this.io.close();
+    }
+    await this.closePromise;
   }
 }

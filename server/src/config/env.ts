@@ -45,6 +45,19 @@ export const envSchema = z.object({
     .enum(['true', 'false'])
     .optional()
     .transform((value) => (value === undefined ? undefined : value === 'true')),
+  // Express trust proxy setting (disabled by default to prevent spoofed X-Forwarded-For bypass).
+  TRUST_PROXY: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
+  // Distributed API abuse protection / AI cost-control rate limits
+  CHAT_PREMOD_RATE_MAX: z.coerce.number().int().min(1).max(200).default(15),
+  CHAT_PREMOD_RATE_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(10000),
+  AI_ASK_RATE_MAX: z.coerce.number().int().min(1).max(200).default(15),
+  AI_ASK_RATE_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
+  ENRICHMENT_REFRESH_RATE_MAX: z.coerce.number().int().min(1).max(100).default(5),
+  ENRICHMENT_REFRESH_RATE_WINDOW_MS: z.coerce.number().int().min(1000).max(300000).default(60000),
+  SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(15000),
 
   // Not consumed until the authentication milestone; validated early so misconfiguration surfaces now.
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters').optional(),
