@@ -1,6 +1,7 @@
-import { Menu, Radio, Search, User, X } from 'lucide-react';
+import { LogOut, Menu, Radio, Search, User, X } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
+import { useAuthStore } from '../../store/useAuthStore';
 import { ConnectionStatus } from '../ui/ConnectionStatus';
 
 interface NavItem {
@@ -11,13 +12,14 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { label: 'Home', to: '/' },
   { label: 'Live Matches', to: '/matches' },
-  { label: 'Series', to: '/matches' },
   { label: 'Leaderboard', to: '/leaderboard' },
+  { label: 'Fan Zone', to: '/fan-zone' },
   { label: 'Ask the Match', to: '/ask-the-match' },
 ];
 
 export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const { user, openAuthModal, logout } = useAuthStore();
 
   return (
     <header className="stadium-nav sticky top-0 z-40">
@@ -75,13 +77,30 @@ export function Navbar() {
             <Search className="h-4 w-4" />
           </NavLink>
 
-          <NavLink
-            to="/leaderboard"
-            aria-label="Profile"
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-emerald-400/20 bg-black/30 text-slate-200 transition hover:border-emerald-400/50 hover:text-emerald-300 md:inline-flex"
-          >
-            <User className="h-4 w-4" />
-          </NavLink>
+          {user ? (
+            <div className="hidden items-center gap-2 md:flex">
+              <span className="max-w-[120px] truncate rounded-full border border-emerald-400/25 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200">
+                {user.name}
+              </span>
+              <button
+                type="button"
+                onClick={logout}
+                aria-label="Log out"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-emerald-400/20 bg-black/30 text-slate-200 transition hover:border-rose-400/50 hover:text-rose-300"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="hidden items-center gap-1.5 rounded-full border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/25 md:inline-flex"
+            >
+              <User className="h-3.5 w-3.5" />
+              Sign In
+            </button>
+          )}
 
           {/* Mobile Menu Toggle */}
           <button
@@ -118,8 +137,32 @@ export function Navbar() {
               </NavLink>
             ))}
           </nav>
-          <div className="mt-4 flex items-center justify-between border-t border-emerald-400/15 pt-3 sm:hidden">
-            <span className="text-xs font-medium text-slate-300">Live Status</span>
+          <div className="mt-4 flex items-center justify-between gap-2 border-t border-emerald-400/15 pt-3">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  setMobileOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/35 px-3 py-1.5 text-xs font-semibold text-rose-200"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Log Out ({user.name})
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  openAuthModal('login');
+                  setMobileOpen(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950"
+              >
+                <User className="h-3.5 w-3.5" />
+                Sign In
+              </button>
+            )}
             <ConnectionStatus />
           </div>
         </div>

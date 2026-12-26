@@ -1,10 +1,13 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthModal } from './components/auth/AuthModal';
 import { MainLayout } from './components/layout/MainLayout';
 import { useBackendHealth } from './hooks/useBackendHealth';
+import { AskTheMatchPage } from './pages/AskTheMatchPage';
 import { DemoBroadcastPage } from './pages/DemoBroadcastPage';
+import { FanZonePage } from './pages/FanZonePage';
 import { HomePage } from './pages/HomePage';
+import { LeaderboardPage } from './pages/LeaderboardPage';
 import { MatchCentrePage } from './pages/MatchCentrePage';
-import { SectionPlaceholderPage } from './pages/SectionPlaceholderPage';
 
 export function App() {
   useBackendHealth();
@@ -17,39 +20,13 @@ export function App() {
           <Route path="/matches/:id" element={<MatchCentrePage />} />
           <Route path="/demo-broadcast" element={<DemoBroadcastPage />} />
           <Route path="/matches" element={<DemoBroadcastPage />} />
-          <Route
-            path="/leaderboard"
-            element={
-              <SectionPlaceholderPage
-                title="Leaderboard"
-                description="Track top match predictors, streak multipliers, and global cricket fan rankings."
-                milestoneNote="Scheduled for upcoming phases once user authentication and live prediction scoring are implemented."
-              />
-            }
-          />
-          <Route
-            path="/fan-zone"
-            element={
-              <SectionPlaceholderPage
-                title="Fan Zone"
-                description="Real-time matchday chat rooms, community polls, and live supporter reactions."
-                milestoneNote="Scheduled for upcoming phases alongside Socket.IO room broadcasting and Redis pub/sub."
-              />
-            }
-          />
-          <Route
-            path="/ask-the-match"
-            element={
-              <SectionPlaceholderPage
-                title="Ask the Match"
-                description="AI-powered tactical Q&A grounded in live match state, player matchups, and historical context."
-                milestoneNote="Scheduled for upcoming phases with Gemini API integration."
-              />
-            }
-          />
+          <Route path="/leaderboard" element={<LeaderboardPage />} />
+          <Route path="/fan-zone" element={<FanZonePage />} />
+          <Route path="/ask-the-match" element={<AskTheMatchPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </MainLayout>
+      <AuthModal />
     </BrowserRouter>
   );
 }

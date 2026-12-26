@@ -75,8 +75,8 @@ export function createApp(options: CreateAppOptions = {}): Application {
     })
   );
 
-  // Parse incoming JSON payloads
-  app.use(express.json());
+  // Parse incoming JSON payloads with explicit size limit
+  app.use(express.json({ limit: '100kb' }));
 
   // Mandatory liveness endpoint (contract unchanged)
   app.get('/api/health', (_req: Request, res: Response) => {

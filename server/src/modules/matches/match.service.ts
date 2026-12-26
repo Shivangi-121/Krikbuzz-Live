@@ -1,5 +1,6 @@
 import type { MatchStatus } from '@prisma/client';
 import { prisma } from '../../config/database';
+import { mapPrismaError } from '../../utils/prismaErrors';
 import { formatOvers } from '../balls/scoring.engine';
 
 export interface MatchSummaryDTO {
@@ -22,29 +23,34 @@ export interface MatchSummaryDTO {
  * Returns all matches enriched with their current innings score, wickets, and formatted overs.
  */
 export async function listMatches(): Promise<MatchSummaryDTO[]> {
-  const matches = await prisma.match.findMany({
-    orderBy: [{ createdAt: 'desc' }],
-    select: {
-      id: true,
-      title: true,
-      teamA: true,
-      teamB: true,
-      status: true,
-      venue: true,
-      currentInnings: true,
-      innings: {
-        orderBy: { inningsNumber: 'asc' },
-        select: {
-          inningsNumber: true,
-          battingTeam: true,
-          bowlingTeam: true,
-          totalRuns: true,
-          wickets: true,
-          legalBalls: true,
+  let matches;
+  try {
+    matches = await prisma.match.findMany({
+      orderBy: [{ createdAt: 'desc' }],
+      select: {
+        id: true,
+        title: true,
+        teamA: true,
+        teamB: true,
+        status: true,
+        venue: true,
+        currentInnings: true,
+        innings: {
+          orderBy: { inningsNumber: 'asc' },
+          select: {
+            inningsNumber: true,
+            battingTeam: true,
+            bowlingTeam: true,
+            totalRuns: true,
+            wickets: true,
+            legalBalls: true,
+          },
         },
       },
-    },
-  });
+    });
+  } catch (error) {
+    throw mapPrismaError(error) ?? error;
+  }
 
   return matches.map((match) => {
     const activeInnings =

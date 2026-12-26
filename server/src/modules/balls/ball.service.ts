@@ -2,6 +2,7 @@ import { MatchStatus, Prisma } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { assertAndAdvanceFence, type FencingContext } from '../../utils/fencing';
+import { mapPrismaError } from '../../utils/prismaErrors';
 import {
   applyDeliveryToInnings,
   DEFAULT_MAX_LEGAL_BALLS,
@@ -235,52 +236,56 @@ export async function getBallsSince(
   since: number,
   limit: number
 ): Promise<BallEventDTO[]> {
-  const match = await prisma.match.findUnique({
-    where: { id: matchId },
-    select: { id: true },
-  });
+  try {
+    const match = await prisma.match.findUnique({
+      where: { id: matchId },
+      select: { id: true },
+    });
 
-  if (!match) {
-    throw new AppError(`Match not found: ${matchId}`, 404);
-  }
+    if (!match) {
+      throw new AppError(`Match not found: ${matchId}`, 404);
+    }
 
-  const rows = await prisma.ball.findMany({
-    where: {
-      matchId,
-      seq: { gt: since },
-    },
-    orderBy: { seq: 'asc' },
-    take: limit,
-    select: {
-      seq: true,
-      overNumber: true,
-      ballInOver: true,
-      batsmanRuns: true,
-      extraRuns: true,
-      totalRuns: true,
-      extraType: true,
-      isLegal: true,
-      isWicket: true,
-      wicketType: true,
-      commentary: true,
-      innings: {
-        select: { inningsNumber: true },
+    const rows = await prisma.ball.findMany({
+      where: {
+        matchId,
+        seq: { gt: since },
       },
-    },
-  });
+      orderBy: { seq: 'asc' },
+      take: limit,
+      select: {
+        seq: true,
+        overNumber: true,
+        ballInOver: true,
+        batsmanRuns: true,
+        extraRuns: true,
+        totalRuns: true,
+        extraType: true,
+        isLegal: true,
+        isWicket: true,
+        wicketType: true,
+        commentary: true,
+        innings: {
+          select: { inningsNumber: true },
+        },
+      },
+    });
 
-  return rows.map((row) => ({
-    seq: row.seq,
-    inningsNumber: row.innings.inningsNumber,
-    overNumber: row.overNumber,
-    ballInOver: row.ballInOver,
-    batsmanRuns: row.batsmanRuns,
-    extraRuns: row.extraRuns,
-    totalRuns: row.totalRuns,
-    extraType: row.extraType,
-    isLegal: row.isLegal,
-    isWicket: row.isWicket,
-    wicketType: row.wicketType,
-    commentary: row.commentary,
-  }));
+    return rows.map((row) => ({
+      seq: row.seq,
+      inningsNumber: row.innings.inningsNumber,
+      overNumber: row.overNumber,
+      ballInOver: row.ballInOver,
+      batsmanRuns: row.batsmanRuns,
+      extraRuns: row.extraRuns,
+      totalRuns: row.totalRuns,
+      extraType: row.extraType,
+      isLegal: row.isLegal,
+      isWicket: row.isWicket,
+      wicketType: row.wicketType,
+      commentary: row.commentary,
+    }));
+  } catch (error) {
+    throw mapPrismaError(error) ?? error;
+  }
 }
