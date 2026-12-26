@@ -148,7 +148,7 @@ describe('M1–M5 REST Contract Tests', () => {
     assert.equal(dup.status, 409);
 
     // Settle over 3 with 9 runs -> 10 points exact match!
-    predictionService.settleOver('demo', 1, 3, 9);
+    await predictionService.settleOver('demo', 1, 3, 9);
     const lb = await fetch(`${baseUrl}/api/matches/demo/leaderboard`);
     assert.equal(lb.status, 200);
     const lbBody = (await lb.json()) as { leaderboard: Array<{ totalPoints: number }> };

@@ -1,15 +1,18 @@
 import http from 'http';
 import { createApp } from './app';
-import { connectDatabase, disconnectDatabase } from './config/database';
+import { connectDatabase, disconnectDatabase, prisma } from './config/database';
 import { env } from './config/env';
 import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
 import { GroqClient } from './modules/ai/groq.client';
 import { MatchAssistantService } from './modules/ai/matchAssistant.service';
-import { AuthService, InMemoryUserRepository } from './modules/auth/auth.service';
+import { AuthService } from './modules/auth/auth.service';
+import { PrismaUserRepository } from './modules/auth/prismaUser.repository';
 import { recordBallForMatch } from './modules/balls/ball.service';
 import { ChatService } from './modules/chat/chat.service';
+import { PrismaChatRepository } from './modules/chat/prismaChat.repository';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
 import { PredictionService } from './modules/predictions/prediction.service';
+import { PrismaPredictionRepository } from './modules/predictions/prismaPrediction.repository';
 import { generateDeliveryOutcome } from './simulator/outcomeGenerator';
 import { CricketDataScheduler } from './modules/cricket-data/cricketData.scheduler';
 import { CricketDataService } from './modules/cricket-data/cricketData.service';
@@ -154,10 +157,14 @@ async function bootstrap(): Promise<void> {
   cricketDataService.setDatabasePersistence(dbConnected);
   enrichmentCacheStore.setDbEnabled(dbConnected);
 
-const jwtSecret = env.JWT_SECRET ?? 'dev-only-jwt-secret-change-in-production-min32';
-const authService = new AuthService(new InMemoryUserRepository(), jwtSecret);
-const predictionService = new PredictionService();
-const chatService = new ChatService(groqClient);
+  const jwtSecret = env.JWT_SECRET ?? 'dev-only-jwt-secret-change-in-production-min32';
+  // Production always uses PostgreSQL/Prisma repositories (never silent in-memory fallback).
+  const authService = new AuthService(new PrismaUserRepository(prisma), jwtSecret);
+  const predictionService = new PredictionService(new PrismaPredictionRepository(prisma));
+  const chatService = new ChatService({
+    repository: new PrismaChatRepository(prisma),
+    groq: groqClient,
+  });
 
 const app = createApp({
     cricketDataService,

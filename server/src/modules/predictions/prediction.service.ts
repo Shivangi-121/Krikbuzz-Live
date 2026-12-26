@@ -34,6 +34,11 @@ export function scorePredictionBucket(
   return 0;
 }
 
+export interface MatchProgress {
+  innings: number;
+  over: number;
+}
+
 export interface PredictionRecord {
   id: string;
   userId: string;
@@ -43,6 +48,8 @@ export interface PredictionRecord {
   overNumber: number;
   bucket: PredictionBucketLabel;
   points: number;
+  actualRuns?: number | null;
+  settledAt?: Date | null;
   createdAt: Date;
 }
 
@@ -54,15 +61,32 @@ export interface LeaderboardEntryDTO {
   predictionsCount: number;
 }
 
+export interface PredictionRepository {
+  create(input: {
+    userId: string;
+    userName: string;
+    matchId: string;
+    inningsNumber: number;
+    overNumber: number;
+    bucket: PredictionBucketLabel;
+    lockCheckProgress?: MatchProgress | null;
+  }): Promise<PredictionRecord>;
+  settleOver(
+    matchId: string,
+    inningsNumber: number,
+    overNumber: number,
+    actualRuns: number
+  ): Promise<number>;
+  getLeaderboard(matchId: string): Promise<LeaderboardEntryDTO[]>;
+  getMatchProgress?(matchId: string): Promise<MatchProgress | null>;
+}
+
 /**
- * Pure prediction & leaderboard service enforcing:
- * - One prediction per (userId, matchId, inningsNumber, overNumber)
- * - Lock when the over has already begun (`overNumber <= currentOverIndex`)
- * - 10 pts exact, 3 pts adjacent
+ * In-memory prediction repository for unit tests.
+ * Production code uses PrismaPredictionRepository backed by PostgreSQL.
  */
-export class PredictionService {
+export class InMemoryPredictionRepository implements PredictionRepository {
   private readonly records = new Map<string, PredictionRecord>();
-  private readonly matchCurrentOver = new Map<string, { innings: number; over: number }>();
 
   private keyFor(
     userId: string,
@@ -73,23 +97,20 @@ export class PredictionService {
     return `${userId}::${matchId}::${inningsNumber}::${overNumber}`;
   }
 
-  public setMatchProgress(matchId: string, inningsNumber: number, currentOverNumber: number): void {
-    this.matchCurrentOver.set(matchId, { innings: inningsNumber, over: currentOverNumber });
-  }
-
-  public submitPrediction(input: {
+  public async create(input: {
     userId: string;
     userName: string;
     matchId: string;
     inningsNumber: number;
     overNumber: number;
     bucket: PredictionBucketLabel;
-  }): PredictionRecord {
-    const progress = this.matchCurrentOver.get(input.matchId);
-    if (progress) {
+    lockCheckProgress?: MatchProgress | null;
+  }): Promise<PredictionRecord> {
+    if (input.lockCheckProgress) {
       if (
-        input.inningsNumber < progress.innings ||
-        (input.inningsNumber === progress.innings && input.overNumber <= progress.over)
+        input.inningsNumber < input.lockCheckProgress.innings ||
+        (input.inningsNumber === input.lockCheckProgress.innings &&
+          input.overNumber <= input.lockCheckProgress.over)
       ) {
         throw new AppError(
           `Predictions for innings ${input.inningsNumber}, over ${input.overNumber} are locked`,
@@ -98,7 +119,12 @@ export class PredictionService {
       }
     }
 
-    const key = this.keyFor(input.userId, input.matchId, input.inningsNumber, input.overNumber);
+    const key = this.keyFor(
+      input.userId,
+      input.matchId,
+      input.inningsNumber,
+      input.overNumber
+    );
     if (this.records.has(key)) {
       throw new AppError('Duplicate prediction: you already predicted this over', 409);
     }
@@ -112,6 +138,8 @@ export class PredictionService {
       overNumber: input.overNumber,
       bucket: input.bucket,
       points: 0,
+      actualRuns: null,
+      settledAt: null,
       createdAt: new Date(),
     };
 
@@ -119,13 +147,14 @@ export class PredictionService {
     return record;
   }
 
-  public settleOver(
+  public async settleOver(
     matchId: string,
     inningsNumber: number,
     overNumber: number,
     actualRuns: number
-  ): number {
+  ): Promise<number> {
     let settled = 0;
+    const now = new Date();
     for (const record of this.records.values()) {
       if (
         record.matchId === matchId &&
@@ -133,13 +162,15 @@ export class PredictionService {
         record.overNumber === overNumber
       ) {
         record.points = scorePredictionBucket(record.bucket, actualRuns);
+        record.actualRuns = actualRuns;
+        record.settledAt = now;
         settled++;
       }
     }
     return settled;
   }
 
-  public getLeaderboard(matchId: string): LeaderboardEntryDTO[] {
+  public async getLeaderboard(matchId: string): Promise<LeaderboardEntryDTO[]> {
     const totals = new Map<
       string,
       { userId: string; name: string; totalPoints: number; predictionsCount: number }
@@ -164,5 +195,68 @@ export class PredictionService {
         rank: idx + 1,
         ...entry,
       }));
+  }
+}
+
+/**
+ * Prediction & leaderboard service independent of storage backend.
+ * Production uses PrismaPredictionRepository; unit tests may inject InMemoryPredictionRepository.
+ */
+export class PredictionService {
+  private readonly repository: PredictionRepository;
+  private readonly matchCurrentOver = new Map<string, MatchProgress>();
+
+  constructor(repository: PredictionRepository = new InMemoryPredictionRepository()) {
+    this.repository = repository;
+  }
+
+  public setMatchProgress(
+    matchId: string,
+    inningsNumber: number,
+    currentOverNumber: number
+  ): void {
+    this.matchCurrentOver.set(matchId, { innings: inningsNumber, over: currentOverNumber });
+  }
+
+  public async submitPrediction(input: {
+    userId: string;
+    userName: string;
+    matchId: string;
+    inningsNumber: number;
+    overNumber: number;
+    bucket: PredictionBucketLabel;
+  }): Promise<PredictionRecord> {
+    const cachedProgress = this.matchCurrentOver.get(input.matchId) ?? null;
+
+    if (cachedProgress) {
+      if (
+        input.inningsNumber < cachedProgress.innings ||
+        (input.inningsNumber === cachedProgress.innings &&
+          input.overNumber <= cachedProgress.over)
+      ) {
+        throw new AppError(
+          `Predictions for innings ${input.inningsNumber}, over ${input.overNumber} are locked`,
+          409
+        );
+      }
+    }
+
+    return this.repository.create({
+      ...input,
+      lockCheckProgress: cachedProgress,
+    });
+  }
+
+  public async settleOver(
+    matchId: string,
+    inningsNumber: number,
+    overNumber: number,
+    actualRuns: number
+  ): Promise<number> {
+    return this.repository.settleOver(matchId, inningsNumber, overNumber, actualRuns);
+  }
+
+  public async getLeaderboard(matchId: string): Promise<LeaderboardEntryDTO[]> {
+    return this.repository.getLeaderboard(matchId);
   }
 }

@@ -26,9 +26,14 @@ export function createChatRouter(
   const router = Router({ mergeParams: true });
 
   // GET /api/matches/:id/chat
-  router.get('/', (req: Request, res: Response) => {
-    const matchId = String(req.params.id ?? '').trim();
-    res.status(200).json({ messages: chatService.listMessages(matchId) });
+  router.get('/', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const matchId = String(req.params.id ?? '').trim();
+      const messages = await chatService.listMessages(matchId);
+      res.status(200).json({ messages });
+    } catch (error) {
+      next(error);
+    }
   });
 
   // POST /api/matches/:id/chat

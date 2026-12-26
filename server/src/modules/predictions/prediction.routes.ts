@@ -16,7 +16,7 @@ export function createPredictionRouter(
   const router = Router({ mergeParams: true });
 
   // POST /api/matches/:id/predictions
-  router.post('/', requireAuth, (req: Request, res: Response, next: NextFunction) => {
+  router.post('/', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
     try {
       const matchId = String(req.params.id ?? '').trim();
       if (!matchId) throw new AppError('Match ID is required', 400);
@@ -27,7 +27,7 @@ export function createPredictionRouter(
         throw new AppError(`Invalid prediction payload: ${msg}`, 400);
       }
 
-      const record = predictionService.submitPrediction({
+      const record = await predictionService.submitPrediction({
         userId: req.user!.sub,
         userName: req.user!.name,
         matchId,
@@ -49,12 +49,12 @@ export function createLeaderboardRouter(predictionService: PredictionService): R
   const router = Router({ mergeParams: true });
 
   // GET /api/matches/:id/leaderboard
-  router.get('/', (req: Request, res: Response, next: NextFunction) => {
+  router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const matchId = String(req.params.id ?? '').trim();
       if (!matchId) throw new AppError('Match ID is required', 400);
 
-      const leaderboard = predictionService.getLeaderboard(matchId);
+      const leaderboard = await predictionService.getLeaderboard(matchId);
       res.status(200).json({ matchId, leaderboard });
     } catch (error) {
       next(error);

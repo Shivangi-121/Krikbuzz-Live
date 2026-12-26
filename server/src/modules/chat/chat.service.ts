@@ -19,6 +19,56 @@ export interface ModerationResult {
   source: 'ai' | 'rule_fallback';
 }
 
+export interface ChatRepository {
+  create(input: {
+    matchId: string;
+    userId: string;
+    userName: string;
+    text: string;
+    moderationSource: 'ai' | 'rule_fallback';
+  }): Promise<ChatMessageDTO>;
+  listByMatch(matchId: string, limit?: number): Promise<ChatMessageDTO[]>;
+}
+
+/**
+ * In-memory chat repository for unit tests.
+ * Production code uses PrismaChatRepository backed by PostgreSQL.
+ */
+export class InMemoryChatRepository implements ChatRepository {
+  private readonly messages = new Map<string, ChatMessageDTO[]>();
+
+  public async create(input: {
+    matchId: string;
+    userId: string;
+    userName: string;
+    text: string;
+    moderationSource: 'ai' | 'rule_fallback';
+  }): Promise<ChatMessageDTO> {
+    const msg: ChatMessageDTO = {
+      id: randomUUID(),
+      matchId: input.matchId,
+      userId: input.userId,
+      userName: input.userName,
+      text: input.text,
+      moderationStatus: 'APPROVED',
+      moderationSource: input.moderationSource,
+      createdAt: new Date().toISOString(),
+    };
+
+    const list = this.messages.get(input.matchId) ?? [];
+    list.push(msg);
+    if (list.length > 200) list.shift();
+    this.messages.set(input.matchId, list);
+
+    return msg;
+  }
+
+  public async listByMatch(matchId: string, limit = 200): Promise<ChatMessageDTO[]> {
+    const list = this.messages.get(matchId) ?? [];
+    return list.slice(-limit);
+  }
+}
+
 const ABUSIVE_PATTERNS: ReadonlyArray<RegExp> = [
   /\b(kill yourself|kys|murder you|die bitch)\b/i,
   /\b(fuck you|motherfucker|bastard|asshole|bitch|slut|cunt)\b/i,
@@ -46,13 +96,24 @@ export function runRuleModeration(text: string): ModerationResult {
   return { allowed: true, reason: null, source: 'rule_fallback' };
 }
 
+export interface ChatServiceOptions {
+  repository?: ChatRepository;
+  groq?: GroqClient;
+}
+
 export class ChatService {
+  private readonly repository: ChatRepository;
   private readonly groq: GroqClient | undefined;
-  private readonly messages = new Map<string, ChatMessageDTO[]>();
   private readonly rateBuckets = new Map<string, number[]>();
 
-  constructor(groq?: GroqClient) {
-    this.groq = groq;
+  constructor(optionsOrGroq?: ChatServiceOptions | GroqClient) {
+    if (optionsOrGroq && 'createChatCompletion' in optionsOrGroq) {
+      this.repository = new InMemoryChatRepository();
+      this.groq = optionsOrGroq;
+    } else {
+      this.repository = optionsOrGroq?.repository ?? new InMemoryChatRepository();
+      this.groq = optionsOrGroq?.groq;
+    }
   }
 
   private enforceRateLimit(userId: string): void {
@@ -124,26 +185,17 @@ export class ChatService {
       throw new AppError(moderation.reason ?? 'Message rejected by moderation', 422);
     }
 
-    const msg: ChatMessageDTO = {
-      id: randomUUID(),
+    // Only approved messages are persisted.
+    return this.repository.create({
       matchId: input.matchId,
       userId: input.userId,
       userName: input.userName,
       text: input.text,
-      moderationStatus: 'APPROVED',
       moderationSource: moderation.source,
-      createdAt: new Date().toISOString(),
-    };
-
-    const list = this.messages.get(input.matchId) ?? [];
-    list.push(msg);
-    if (list.length > 200) list.shift();
-    this.messages.set(input.matchId, list);
-
-    return msg;
+    });
   }
 
-  public listMessages(matchId: string): ChatMessageDTO[] {
-    return this.messages.get(matchId) ?? [];
+  public async listMessages(matchId: string, limit = 200): Promise<ChatMessageDTO[]> {
+    return this.repository.listByMatch(matchId, limit);
   }
 }

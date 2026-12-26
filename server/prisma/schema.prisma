@@ -175,6 +175,8 @@ model Prediction {
   overNumber    Int
   bucket        PredictionBucket
   points        Int              @default(0)
+  actualRuns    Int?
+  settledAt     DateTime?
   createdAt     DateTime         @default(now())
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -192,12 +194,14 @@ model ChatMessage {
   matchId          String
   text             String
   moderationStatus ModerationStatus @default(PENDING)
+  moderationSource String           @default("rule_fallback")
   createdAt        DateTime         @default(now())
 
   user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
   match Match @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
   @@index([matchId, createdAt])
+  @@index([matchId, moderationStatus, createdAt])
   @@index([userId])
   @@map("chat_messages")
 }
