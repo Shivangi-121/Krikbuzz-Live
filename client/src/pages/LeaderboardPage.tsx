@@ -144,6 +144,14 @@ export function LeaderboardPage() {
                   <tbody className="divide-y divide-slate-800/60">
                     {entries.map((entry) => {
                       const isSelf = user?.id === entry.userId;
+                      const rankTone =
+                        entry.rank === 1
+                          ? 'text-amber-300'
+                          : entry.rank === 2
+                            ? 'text-slate-200'
+                            : entry.rank === 3
+                              ? 'text-orange-300'
+                              : 'text-emerald-300';
                       return (
                         <tr
                           key={entry.userId}
@@ -153,7 +161,7 @@ export function LeaderboardPage() {
                               : 'text-slate-200 transition hover:bg-white/5'
                           }
                         >
-                          <td className="px-5 py-3.5 font-black text-emerald-300">
+                          <td className={`px-5 py-3.5 font-mono font-black tabular-nums ${rankTone}`}>
                             #{entry.rank}
                           </td>
                           <td className="px-5 py-3.5 font-semibold">
@@ -164,10 +172,10 @@ export function LeaderboardPage() {
                               </span>
                             )}
                           </td>
-                          <td className="px-5 py-3.5 text-right text-slate-300">
+                          <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-300">
                             {entry.predictionsCount}
                           </td>
-                          <td className="px-5 py-3.5 text-right font-black text-amber-300">
+                          <td className="px-5 py-3.5 text-right font-mono font-black tabular-nums text-amber-300">
                             {entry.totalPoints}
                           </td>
                         </tr>

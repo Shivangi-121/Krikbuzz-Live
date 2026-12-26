@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import type { NormalizedLiveMatch } from '../../types/cricket';
 import { TeamLogo } from '../players/TeamLogo';
 import { Badge } from '../ui/Badge';
+import { FavoriteButton } from '../ui/FavoriteButton';
+import { ShareMatchButton } from '../ui/ShareMatchButton';
 
 interface HeroLiveMatchProps {
   match: NormalizedLiveMatch;
@@ -35,10 +37,29 @@ export function HeroLiveMatch({ match, isStale = false }: HeroLiveMatchProps) {
             </span>
           )}
         </div>
-        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400">
-          <Clock className="h-3.5 w-3.5 text-slate-500" />
-          Updated {new Date(match.lastSyncedAt).toLocaleTimeString()}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400">
+            <Clock className="h-3.5 w-3.5 text-slate-500" />
+            Updated {new Date(match.lastSyncedAt).toLocaleTimeString()}
+          </span>
+          <FavoriteButton
+            externalId={match.externalId}
+            title={match.title}
+            teamAName={match.teamA.name}
+            teamBName={match.teamB.name}
+            format={match.format}
+            size="md"
+            showLabel
+          />
+          <ShareMatchButton
+            title={match.title}
+            url={
+              typeof window !== 'undefined'
+                ? `${window.location.origin}/matches/${encodeURIComponent(match.externalId)}`
+                : undefined
+            }
+          />
+        </div>
       </div>
 
       {/* Broadcast Scoreboard */}

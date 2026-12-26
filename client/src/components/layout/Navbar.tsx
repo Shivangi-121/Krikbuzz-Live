@@ -51,8 +51,8 @@ export function Navbar() {
               to={item.to}
               end={item.to === '/'}
               className={({ isActive }) =>
-                `rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 ${
-                  isActive && item.label !== 'Series'
+                `rounded-lg px-3 py-2 text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  isActive
                     ? 'bg-emerald-500/20 text-emerald-200 shadow-[inset_0_0_0_1px_rgba(74,222,128,0.35)]'
                     : 'text-slate-200/85 hover:bg-emerald-500/10 hover:text-white'
                 }`
@@ -126,8 +126,8 @@ export function Navbar() {
                 end={item.to === '/'}
                 onClick={() => setMobileOpen(false)}
                 className={({ isActive }) =>
-                  `rounded-lg px-3.5 py-2.5 text-sm font-medium transition ${
-                    isActive && item.label !== 'Series'
+                  `rounded-lg px-3.5 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                    isActive
                       ? 'border border-emerald-400/35 bg-emerald-500/20 text-emerald-200'
                       : 'text-slate-200 hover:bg-emerald-500/10 hover:text-white'
                   }`

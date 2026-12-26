@@ -81,11 +81,12 @@ export function AuthModal() {
         <div className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950/60 p-1">
           <button
             type="button"
+            aria-pressed={!isSignup}
             onClick={() => {
               clearError();
               openAuthModal('login');
             }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               !isSignup
                 ? 'bg-emerald-500/25 text-emerald-200'
                 : 'text-slate-400 hover:text-white'
@@ -96,11 +97,12 @@ export function AuthModal() {
           </button>
           <button
             type="button"
+            aria-pressed={isSignup}
             onClick={() => {
               clearError();
               openAuthModal('signup');
             }}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
               isSignup
                 ? 'bg-emerald-500/25 text-emerald-200'
                 : 'text-slate-400 hover:text-white'

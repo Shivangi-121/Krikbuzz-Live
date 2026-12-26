@@ -222,22 +222,47 @@ export function FanZonePage() {
               ) : (
                 messages.map((msg) => {
                   const mine = msg.userId === user.id;
+                  const initials = msg.userName
+                    .split(/\s+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((w) => w[0]?.toUpperCase() ?? '')
+                    .join('');
                   return (
                     <div
                       key={msg.id}
-                      className={`rounded-xl border px-4 py-3 ${
-                        mine
-                          ? 'ml-auto max-w-[85%] border-emerald-400/30 bg-emerald-500/15'
-                          : 'mr-auto max-w-[85%] border-slate-800 bg-slate-950/70'
+                      className={`flex items-start gap-2.5 ${
+                        mine ? 'ml-auto max-w-[88%] flex-row-reverse' : 'mr-auto max-w-[88%]'
                       }`}
                     >
-                      <div className="mb-1 flex items-center justify-between gap-3">
-                        <span className="text-xs font-bold text-emerald-300">{msg.userName}</span>
-                        <span className="text-[10px] text-slate-400">
-                          {new Date(msg.createdAt).toLocaleTimeString()}
-                        </span>
+                      <span
+                        aria-hidden="true"
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-black ${
+                          mine
+                            ? 'bg-emerald-500/30 text-emerald-200 ring-1 ring-emerald-400/40'
+                            : 'bg-slate-800 text-slate-200 ring-1 ring-slate-700'
+                        }`}
+                      >
+                        {initials || '?'}
+                      </span>
+                      <div
+                        className={`min-w-0 flex-1 rounded-2xl border px-3.5 py-2.5 ${
+                          mine
+                            ? 'border-emerald-400/30 bg-emerald-500/15'
+                            : 'border-slate-800 bg-slate-950/70'
+                        }`}
+                      >
+                        <div className="mb-1 flex items-center justify-between gap-3">
+                          <span className="truncate text-xs font-bold text-emerald-300">
+                            {msg.userName}
+                            {mine ? ' (You)' : ''}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                            {new Date(msg.createdAt).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <p className="break-words text-sm text-slate-100">{msg.text}</p>
                       </div>
-                      <p className="text-sm text-slate-100">{msg.text}</p>
                     </div>
                   );
                 })
@@ -262,20 +287,26 @@ export function FanZonePage() {
 
             <form
               onSubmit={handleSubmit}
-              className="flex gap-2 border-t border-slate-800/80 bg-black/30 p-4"
+              className="flex flex-col gap-2 border-t border-slate-800/80 bg-black/30 p-4 sm:flex-row sm:items-center"
             >
-              <input
-                type="text"
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                maxLength={400}
-                placeholder="Share your thoughts on the match..."
-                className="flex-1 rounded-xl border border-slate-700 bg-slate-950/80 px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
-              />
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  maxLength={400}
+                  aria-label="Chat message"
+                  placeholder="Share your thoughts on the match..."
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950/80 px-4 py-2.5 pr-16 text-sm text-white placeholder-slate-500 focus-visible:border-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/40"
+                />
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 font-mono text-[10px] text-slate-500 tabular-nums">
+                  {text.length}/400
+                </span>
+              </div>
               <button
                 type="submit"
                 disabled={sending || !selectedMatchId || text.trim().length === 0}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 transition hover:bg-emerald-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
                 <span>{sending ? 'Sending...' : 'Send'}</span>

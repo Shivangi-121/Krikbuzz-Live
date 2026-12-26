@@ -18,6 +18,7 @@ import { TopPerformerCard } from '../components/players/TopPerformerCard';
 import { AskTheMatchPanel } from '../components/scoreboard/AskTheMatchPanel';
 import { CommentaryTimeline } from '../components/scoreboard/CommentaryTimeline';
 import { MatchHeader } from '../components/scoreboard/MatchHeader';
+import { MatchStatisticsPanel } from '../components/scoreboard/MatchStatisticsPanel';
 import { Badge } from '../components/ui/Badge';
 import { useLiveSocket } from '../hooks/useLiveSocket';
 import { useAudioStore } from '../store/useAudioStore';
@@ -331,25 +332,35 @@ export function MatchCentrePage() {
         aria-label="Match centre sections"
         className="stadium-glass flex gap-1.5 overflow-x-auto rounded-2xl p-1.5"
       >
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-                active
-                  ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
-                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {tab.label}
-            </button>
-          );
-        })}
+        <div role="tablist" className="flex gap-1.5">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                role="tab"
+                aria-selected={active}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex min-h-[38px] shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  active
+                    ? 'bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40'
+                    : 'text-slate-400 hover:bg-slate-800/70 hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <Link
+          to="/leaderboard"
+          className="ml-auto inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-400/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400"
+        >
+          Predictions
+        </Link>
       </nav>
 
       {/* Tab Content */}
@@ -521,40 +532,12 @@ export function MatchCentrePage() {
       )}
 
       {activeTab === 'stats' && (
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Total Fours
-            </p>
-            <p className="mt-1 font-mono text-3xl font-black text-emerald-300 tabular-nums">
-              {derivedStats.totalFours}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Total Sixes
-            </p>
-            <p className="mt-1 font-mono text-3xl font-black text-yellow-300 tabular-nums">
-              {derivedStats.totalSixes}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Current Run Rate
-            </p>
-            <p className="mt-1 font-mono text-3xl font-black text-white tabular-nums">
-              {match.runRate ?? '—'}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-slate-800/90 bg-[#0b1324]/95 p-5">
-            <p className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
-              Required Run Rate
-            </p>
-            <p className="mt-1 font-mono text-3xl font-black text-white tabular-nums">
-              {match.requiredRunRate ?? '—'}
-            </p>
-          </div>
-        </section>
+        <MatchStatisticsPanel
+          match={match}
+          scorecard={scorecard}
+          totalFours={derivedStats.totalFours}
+          totalSixes={derivedStats.totalSixes}
+        />
       )}
 
       {activeTab === 'ai' && (

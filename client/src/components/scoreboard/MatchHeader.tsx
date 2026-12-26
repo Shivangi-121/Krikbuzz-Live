@@ -1,6 +1,8 @@
 import { MapPin, Radio, Trophy } from 'lucide-react';
 import type { NormalizedMatchDetail } from '../../types/cricket';
 import { Badge } from '../ui/Badge';
+import { FavoriteButton } from '../ui/FavoriteButton';
+import { ShareMatchButton } from '../ui/ShareMatchButton';
 import { TeamScorePanel } from './TeamScorePanel';
 
 interface MatchHeaderProps {
@@ -39,7 +41,7 @@ export function MatchHeader({ match }: MatchHeaderProps) {
           </Badge>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-slate-300">
           {match.tournament && (
             <span className="inline-flex items-center gap-1">
               <Trophy className="h-3.5 w-3.5 text-emerald-400" />
@@ -52,6 +54,16 @@ export function MatchHeader({ match }: MatchHeaderProps) {
               {match.venue}
             </span>
           )}
+          <FavoriteButton
+            externalId={match.externalId}
+            title={match.title}
+            teamAName={match.teamA.name}
+            teamBName={match.teamB.name}
+            format={match.format}
+            size="md"
+            showLabel
+          />
+          <ShareMatchButton title={match.title} />
         </div>
       </div>
 

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import type { NormalizedLiveMatch } from '../../types/cricket';
 import { TeamLogo } from '../players/TeamLogo';
 import { Badge } from '../ui/Badge';
+import { FavoriteButton } from '../ui/FavoriteButton';
 
 interface LiveMatchCardProps {
   match: NormalizedLiveMatch;
@@ -34,12 +35,21 @@ export function LiveMatchCard({ match, isStale = false }: LiveMatchCardProps) {
             </span>
           )}
         </div>
-        {match.tournament && (
-          <span className="inline-flex items-center gap-1 truncate text-[11px] font-medium text-slate-400">
-            <Trophy className="h-3 w-3 shrink-0 text-emerald-400" />
-            {match.tournament}
-          </span>
-        )}
+        <div className="flex items-center gap-2">
+          {match.tournament && (
+            <span className="inline-flex items-center gap-1 truncate text-[11px] font-medium text-slate-400">
+              <Trophy className="h-3 w-3 shrink-0 text-emerald-400" />
+              {match.tournament}
+            </span>
+          )}
+          <FavoriteButton
+            externalId={match.externalId}
+            title={match.title}
+            teamAName={match.teamA.name}
+            teamBName={match.teamB.name}
+            format={match.format}
+          />
+        </div>
       </div>
 
       {/* Teams & Scores */}
