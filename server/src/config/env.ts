@@ -72,6 +72,10 @@ export const envSchema = z.object({
   CRICKET_SYNC_INTERVAL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
   CRICKET_SYNC_LEASE_KEY: z.string().min(1).default('krikbuzz:leader:cricket-data-sync'),
   CRICKET_SYNC_LEASE_TTL_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
+  CRICKET_SNAPSHOT_TTL_MS: z.coerce.number().int().min(5000).max(300000).default(90000),
+  CRICKET_DETAIL_CACHE_TTL_MS: z.coerce.number().int().min(5000).max(300000).default(30000),
+  CRICKET_SCORECARD_CACHE_TTL_MS: z.coerce.number().int().min(5000).max(300000).default(20000),
+  CRICKET_COMMENTARY_CACHE_TTL_MS: z.coerce.number().int().min(5000).max(300000).default(15000),
   CRICKET_API_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
   // Groq AI configuration (Milestone 4) — keep GROQ_API_KEY exclusively server-side

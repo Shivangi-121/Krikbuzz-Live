@@ -19,8 +19,13 @@ export function createCricketDataRouter(service: CricketDataService): Router {
   });
 
   // GET /api/cricket/live-matches
-  router.get('/live-matches', (_req: Request, res: Response) => {
-    res.status(200).json(service.getLiveMatchesResponse());
+  router.get('/live-matches', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const response = await service.getSharedLiveMatchesResponse();
+      res.status(200).json(response);
+    } catch (error) {
+      next(error);
+    }
   });
 
   // GET /api/cricket/matches/:id

@@ -21,6 +21,7 @@ import {
 } from './modules/chat/chatRateLimiter';
 import { PrismaChatRepository } from './modules/chat/prismaChat.repository';
 import { CaptainEnrichmentService } from './modules/cricket-data/captainEnrichment.service';
+import { RedisCricketDataCacheStore } from './modules/cricket-data/cricketData.cache';
 import { PredictionService } from './modules/predictions/prediction.service';
 import { PrismaPredictionRepository } from './modules/predictions/prismaPrediction.repository';
 import { generateDeliveryOutcome } from './simulator/outcomeGenerator';
@@ -284,6 +285,21 @@ async function bootstrap(): Promise<void> {
     () => cricketSyncLeaderElector?.getFencingContext() ?? null,
     requireLeaderElection
   );
+  if (redisBundle) {
+    cricketDataService.setSharedCache(
+      new RedisCricketDataCacheStore(redisBundle.commandClient),
+      {
+        snapshotTtlMs: env.CRICKET_SNAPSHOT_TTL_MS,
+        detailCacheTtlMs: env.CRICKET_DETAIL_CACHE_TTL_MS,
+        scorecardCacheTtlMs: env.CRICKET_SCORECARD_CACHE_TTL_MS,
+        commentaryCacheTtlMs: env.CRICKET_COMMENTARY_CACHE_TTL_MS,
+      }
+    );
+    const hydrated = await cricketDataService.hydrateSnapshotFromCache();
+    if (hydrated) {
+      console.log('[CricketData] Hydrated live-match snapshot from shared Redis cache.');
+    }
+  }
   cricketDataService.setDatabasePersistence(dbConnected);
   enrichmentCacheStore.setDbEnabled(dbConnected);
 

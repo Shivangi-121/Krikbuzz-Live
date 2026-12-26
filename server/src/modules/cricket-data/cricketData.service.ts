@@ -7,6 +7,7 @@ import {
   type FencingContext,
 } from '../../utils/fencing';
 import type { CaptainEnrichmentService } from './captainEnrichment.service';
+import type { CricketDataCacheStore, CricketResourceType } from './cricketData.cache';
 import type {
   CricketDataStatusDTO,
   LiveMatchesApiResponse,
@@ -37,6 +38,12 @@ export interface CricketDataServiceOptions {
   getFencingContext?: () => FencingContext | null;
   /** When true, refuses unfenced database writes when no fencing context is present. */
   requireFencing?: boolean;
+  /** Optional shared Redis cache store for snapshots & provider resource caching. */
+  sharedCache?: CricketDataCacheStore;
+  snapshotTtlMs?: number;
+  detailCacheTtlMs?: number;
+  scorecardCacheTtlMs?: number;
+  commentaryCacheTtlMs?: number;
 }
 
 /**
@@ -63,6 +70,12 @@ export class CricketDataService {
   private persistToDatabase: boolean;
   private getFencingContext: (() => FencingContext | null) | undefined;
   private requireFencing: boolean;
+  private sharedCache: CricketDataCacheStore | undefined;
+  private snapshotTtlMs: number;
+  private detailCacheTtlMs: number;
+  private scorecardCacheTtlMs: number;
+  private commentaryCacheTtlMs: number;
+  private lastSnapshotVersion = 0;
 
   private providerStatus: ProviderConnectionStatus;
   private lastSuccessfulSyncAt: string | null = null;
@@ -76,6 +89,7 @@ export class CricketDataService {
   private matchDetailCache = new Map<string, NormalizedMatchDetail>();
   private scorecardCache = new Map<string, NormalizedScorecard>();
   private commentaryCache = new Map<string, NormalizedCommentary>();
+  private inFlightResources = new Map<string, Promise<unknown>>();
   private syncInFlight: Promise<void> | null = null;
 
   constructor(options: CricketDataServiceOptions) {
@@ -87,6 +101,11 @@ export class CricketDataService {
     this.persistToDatabase = options.persistToDatabase ?? false;
     this.getFencingContext = options.getFencingContext;
     this.requireFencing = options.requireFencing ?? false;
+    this.sharedCache = options.sharedCache;
+    this.snapshotTtlMs = options.snapshotTtlMs ?? 90_000;
+    this.detailCacheTtlMs = options.detailCacheTtlMs ?? 30_000;
+    this.scorecardCacheTtlMs = options.scorecardCacheTtlMs ?? 20_000;
+    this.commentaryCacheTtlMs = options.commentaryCacheTtlMs ?? 15_000;
 
     if (this.provider.isConfigured()) {
       this.providerStatus = 'HEALTHY';
@@ -109,6 +128,59 @@ export class CricketDataService {
   ): void {
     this.getFencingContext = getFencingContext;
     this.requireFencing = requireFencing;
+  }
+
+  public setSharedCache(
+    cache: CricketDataCacheStore | undefined,
+    ttls?: {
+      snapshotTtlMs?: number;
+      detailCacheTtlMs?: number;
+      scorecardCacheTtlMs?: number;
+      commentaryCacheTtlMs?: number;
+    }
+  ): void {
+    this.sharedCache = cache;
+    if (ttls?.snapshotTtlMs) this.snapshotTtlMs = ttls.snapshotTtlMs;
+    if (ttls?.detailCacheTtlMs) this.detailCacheTtlMs = ttls.detailCacheTtlMs;
+    if (ttls?.scorecardCacheTtlMs) this.scorecardCacheTtlMs = ttls.scorecardCacheTtlMs;
+    if (ttls?.commentaryCacheTtlMs) this.commentaryCacheTtlMs = ttls.commentaryCacheTtlMs;
+  }
+
+  /**
+   * Hydrates the latest normalized live-match snapshot from shared Redis cache.
+   * Allows newly started non-leader instances to serve live data immediately without
+   * waiting for the next polling interval.
+   */
+  public async hydrateSnapshotFromCache(): Promise<boolean> {
+    if (!this.sharedCache) return false;
+    const cached = await this.sharedCache.getSnapshot(this.provider.name);
+    if (!cached) return false;
+
+    const { envelope, isFresh } = cached;
+    if (envelope.version < this.lastSnapshotVersion) {
+      return false;
+    }
+
+    this.lastSnapshotVersion = envelope.version;
+    const snap = envelope.data;
+    this.liveMatchesCache = snap.matches;
+    this.lastSuccessfulSyncAt = snap.lastSuccessfulSyncAt;
+    this.demoFallbackActive = snap.demoFallbackActive;
+    this.providerStatus = snap.providerStatus;
+    this.errorMessage = snap.errorMessage;
+    // Never represent an expired snapshot as fresh.
+    this.isStale = !isFresh || snap.isStale;
+    return true;
+  }
+
+  /**
+   * Returns the latest live-match response, consulting shared Redis cache when configured.
+   */
+  public async getSharedLiveMatchesResponse(): Promise<LiveMatchesApiResponse> {
+    if (this.sharedCache) {
+      await this.hydrateSnapshotFromCache();
+    }
+    return this.getLiveMatchesResponse();
   }
 
   /**
@@ -192,7 +264,18 @@ export class CricketDataService {
       }
     }
 
-    this.onLiveMatchesUpdated?.(this.getLiveMatchesResponse());
+    const response = this.getLiveMatchesResponse();
+    if (this.sharedCache && this.providerStatus === 'HEALTHY') {
+      const version = Math.max(Date.now(), this.lastSnapshotVersion + 1);
+      this.lastSnapshotVersion = version;
+      await this.sharedCache.setSnapshot(
+        this.provider.name,
+        response,
+        version,
+        this.snapshotTtlMs
+      );
+    }
+    this.onLiveMatchesUpdated?.(response);
   }
 
   /**
@@ -313,7 +396,15 @@ export class CricketDataService {
     };
   }
 
-  public async getMatchDetails(externalId: string): Promise<NormalizedMatchDetail> {
+  private async fetchWithCache<T>(
+    resourceType: Exclude<CricketResourceType, 'live-matches'>,
+    externalId: string,
+    ttlMs: number,
+    localCache: Map<string, T>,
+    fetcher: () => Promise<T | null>,
+    notFoundMessage: string,
+    fallbackErrorMessage: string
+  ): Promise<T> {
     if (!this.provider.isConfigured()) {
       throw new AppError(
         'Cricket data provider credentials are not configured on the server',
@@ -321,86 +412,153 @@ export class CricketDataService {
       );
     }
 
-    try {
-      const result = await this.provider.fetchMatchDetails(externalId);
-      this.rateLimitRemaining = result.rateLimitRemaining;
+    const flightKey = `${this.provider.name}:${resourceType}:${externalId}`;
 
-      if (!result.data) {
-        throw new AppError(`Match not found: ${externalId}`, 404);
+    // 1. Check shared Redis cache first (fresh hit avoids upstream call entirely).
+    if (this.sharedCache) {
+      const cached = await this.sharedCache.getResource<T>(
+        this.provider.name,
+        resourceType,
+        externalId
+      );
+      if (cached && cached.isFresh) {
+        localCache.set(externalId, cached.envelope.data);
+        return cached.envelope.data;
       }
-
-      const enriched = this.captainEnrichment
-        ? await this.captainEnrichment.enrichMatchDetail(result.data)
-        : result.data;
-
-      this.matchDetailCache.set(externalId, enriched);
-      return enriched;
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      const cached = this.matchDetailCache.get(externalId);
-      if (cached) return cached;
-      if (error instanceof ProviderRequestError) {
-        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
-      }
-      throw new AppError('Unable to load match details from provider', 502);
     }
+
+    // 2. In-process single-flight request coalescing.
+    const existingFlight = this.inFlightResources.get(flightKey) as Promise<T> | undefined;
+    if (existingFlight) {
+      return existingFlight;
+    }
+
+    const task = (async (): Promise<T> => {
+      let lockHeld = false;
+      if (this.sharedCache) {
+        lockHeld = await this.sharedCache.tryAcquireFetchLock(
+          this.provider.name,
+          resourceType,
+          externalId,
+          5_000
+        );
+        if (!lockHeld) {
+          // Another pod is fetching right now — wait briefly and re-read shared cache.
+          await new Promise((r) => setTimeout(r, 150));
+          const sharedAfterWait = await this.sharedCache.getResource<T>(
+            this.provider.name,
+            resourceType,
+            externalId
+          );
+          if (sharedAfterWait && sharedAfterWait.isFresh) {
+            localCache.set(externalId, sharedAfterWait.envelope.data);
+            return sharedAfterWait.envelope.data;
+          }
+        }
+      }
+
+      try {
+        const data = await fetcher();
+        if (!data) {
+          throw new AppError(notFoundMessage, 404);
+        }
+
+        localCache.set(externalId, data);
+        if (this.sharedCache) {
+          await this.sharedCache.setResource(
+            this.provider.name,
+            resourceType,
+            externalId,
+            data,
+            Date.now(),
+            ttlMs
+          );
+        }
+        return data;
+      } catch (error) {
+        // Never cache failed provider responses as successful data.
+        if (error instanceof AppError) throw error;
+        const staleLocal = localCache.get(externalId);
+        if (staleLocal) return staleLocal;
+        if (this.sharedCache) {
+          const staleShared = await this.sharedCache.getResource<T>(
+            this.provider.name,
+            resourceType,
+            externalId
+          );
+          if (staleShared) return staleShared.envelope.data;
+        }
+        if (error instanceof ProviderRequestError) {
+          throw new AppError(error.message, error.isRateLimited ? 429 : 502);
+        }
+        throw new AppError(fallbackErrorMessage, 502);
+      } finally {
+        if (lockHeld && this.sharedCache) {
+          await this.sharedCache.releaseFetchLock(
+            this.provider.name,
+            resourceType,
+            externalId
+          );
+        }
+      }
+    })();
+
+    this.inFlightResources.set(flightKey, task);
+    try {
+      return await task;
+    } finally {
+      this.inFlightResources.delete(flightKey);
+    }
+  }
+
+  public async getMatchDetails(externalId: string): Promise<NormalizedMatchDetail> {
+    return this.fetchWithCache<NormalizedMatchDetail>(
+      'detail',
+      externalId,
+      this.detailCacheTtlMs,
+      this.matchDetailCache,
+      async () => {
+        const result = await this.provider.fetchMatchDetails(externalId);
+        this.rateLimitRemaining = result.rateLimitRemaining;
+        if (!result.data) return null;
+        return this.captainEnrichment
+          ? await this.captainEnrichment.enrichMatchDetail(result.data)
+          : result.data;
+      },
+      `Match not found: ${externalId}`,
+      'Unable to load match details from provider'
+    );
   }
 
   public async getScorecard(externalId: string): Promise<NormalizedScorecard> {
-    if (!this.provider.isConfigured()) {
-      throw new AppError(
-        'Cricket data provider credentials are not configured on the server',
-        503
-      );
-    }
-
-    try {
-      const result = await this.provider.fetchScorecard(externalId);
-      this.rateLimitRemaining = result.rateLimitRemaining;
-
-      if (!result.data) {
-        throw new AppError(`Scorecard not found for match: ${externalId}`, 404);
-      }
-
-      this.scorecardCache.set(externalId, result.data);
-      return result.data;
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      const cached = this.scorecardCache.get(externalId);
-      if (cached) return cached;
-      if (error instanceof ProviderRequestError) {
-        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
-      }
-      throw new AppError('Unable to load scorecard from provider', 502);
-    }
+    return this.fetchWithCache<NormalizedScorecard>(
+      'scorecard',
+      externalId,
+      this.scorecardCacheTtlMs,
+      this.scorecardCache,
+      async () => {
+        const result = await this.provider.fetchScorecard(externalId);
+        this.rateLimitRemaining = result.rateLimitRemaining;
+        return result.data;
+      },
+      `Scorecard not found for match: ${externalId}`,
+      'Unable to load scorecard from provider'
+    );
   }
 
   public async getCommentary(externalId: string): Promise<NormalizedCommentary> {
-    if (!this.provider.isConfigured()) {
-      throw new AppError(
-        'Cricket data provider credentials are not configured on the server',
-        503
-      );
-    }
-
-    try {
-      const result = await this.provider.fetchCommentary(externalId);
-      this.rateLimitRemaining = result.rateLimitRemaining;
-
-      if (!result.data) {
-        throw new AppError(`Commentary not found for match: ${externalId}`, 404);
-      }
-
-      this.commentaryCache.set(externalId, result.data);
-      return result.data;
-    } catch (error) {
-      if (error instanceof AppError) throw error;
-      const cached = this.commentaryCache.get(externalId);
-      if (cached) return cached;
-      if (error instanceof ProviderRequestError) {
-        throw new AppError(error.message, error.isRateLimited ? 429 : 502);
-      }
-      throw new AppError('Unable to load commentary from provider', 502);
-    }
+    return this.fetchWithCache<NormalizedCommentary>(
+      'commentary',
+      externalId,
+      this.commentaryCacheTtlMs,
+      this.commentaryCache,
+      async () => {
+        const result = await this.provider.fetchCommentary(externalId);
+        this.rateLimitRemaining = result.rateLimitRemaining;
+        return result.data;
+      },
+      `Commentary not found for match: ${externalId}`,
+      'Unable to load commentary from provider'
+    );
   }
 }
