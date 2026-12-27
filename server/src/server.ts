@@ -601,9 +601,9 @@ const app = createApp({
       : undefined,
   });
 
-  server.listen(env.PORT, () => {
+  server.listen(env.PORT, '0.0.0.0', () => {
     console.log(
-      `[Krikbuzz Live Server] running in ${env.NODE_ENV} mode on http://localhost:${env.PORT}`
+      `[Krikbuzz Live Server] running in ${env.NODE_ENV} mode on http://0.0.0.0:${env.PORT}`
     );
 
     if (!cricketProvider.isConfigured()) {

@@ -1,0 +1,44 @@
+# Render Blueprint for Krikbuzz Live Backend
+# Supply all `sync: false` secrets exclusively in the Render Dashboard.
+services:
+  - type: web
+    name: krikbuzz-live-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm ci --include=dev && npm run build
+    preDeployCommand: npm run db:migrate:deploy
+    startCommand: npm start
+    healthCheckPath: /api/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "true"
+      - key: REDIS_REQUIRED
+        value: "true"
+      - key: CLIENT_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        sync: false
+      - key: GROQ_RESEARCH_API_KEY
+        sync: false
+      - key: GROQ_RESEARCH_MODEL
+        sync: false
+      - key: PLAYER_ENRICHMENT_ADMIN_TOKEN
+        sync: false
+      - key: SPORTMONKS_API_TOKEN
+        sync: false
+      - key: SPORTSCORE_API_KEY
+        sync: false
