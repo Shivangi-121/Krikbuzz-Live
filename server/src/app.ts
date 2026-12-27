@@ -3,13 +3,19 @@ import express, { Application, Request, Response } from 'express';
 import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
-import { createAskTheMatchRouter } from './modules/ai/ai.routes';
+import { createAskTheMatchRouter, type ResolveDatabaseFactsFn } from './modules/ai/ai.routes';
+import type { AskMatchCacheService } from './modules/ai/askMatchCache.service';
 import type { MatchAssistantService } from './modules/ai/matchAssistant.service';
 import { createRequireAuth, requireAdmin } from './modules/auth/auth.middleware';
 import { createAuthRouter } from './modules/auth/auth.routes';
 import type { AuthService } from './modules/auth/auth.service';
 import { createChatRouter } from './modules/chat/chat.routes';
 import type { ChatService } from './modules/chat/chat.service';
+import {
+  createCommentaryStatusRouter,
+  createMatchAICommentaryRouter,
+} from './modules/commentary/commentary.routes';
+import type { CommentaryEngineService } from './modules/commentary/commentaryEngine.service';
 import { createCricketDataRouter } from './modules/cricket-data/cricketData.routes';
 import type { CricketDataService } from './modules/cricket-data/cricketData.service';
 import { matchRouter } from './modules/matches/match.routes';
@@ -33,6 +39,9 @@ export interface ReadinessReport {
 export interface CreateAppOptions {
   cricketDataService?: CricketDataService;
   matchAssistantService?: MatchAssistantService;
+  resolveAskDatabaseFacts?: ResolveDatabaseFactsFn;
+  askCache?: AskMatchCacheService;
+  commentaryEngine?: CommentaryEngineService;
   playerResearchService?: PlayerResearchService;
   playerEnrichmentAdminToken?: string;
   askRateLimiter?: DistributedRateLimiter;
@@ -153,8 +162,19 @@ export function createApp(options: CreateAppOptions = {}): Application {
       createAskTheMatchRouter(
         options.cricketDataService,
         options.matchAssistantService,
-        options.askRateLimiter
+        options.askRateLimiter,
+        options.resolveAskDatabaseFacts,
+        options.askCache
       )
+    );
+  }
+
+  // Gemini AI Live Commentary routes (separated from Groq Ask the Match)
+  if (options.commentaryEngine) {
+    app.use('/api/commentary', createCommentaryStatusRouter(options.commentaryEngine));
+    app.use(
+      '/api/matches/:id/commentary/ai',
+      createMatchAICommentaryRouter(options.commentaryEngine)
     );
   }
 
@@ -171,7 +191,9 @@ export function createApp(options: CreateAppOptions = {}): Application {
         createAskTheMatchRouter(
           options.cricketDataService,
           options.matchAssistantService,
-          options.askRateLimiter
+          options.askRateLimiter,
+          options.resolveAskDatabaseFacts,
+          options.askCache
         )
       );
     }

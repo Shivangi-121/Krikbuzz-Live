@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { AUTH_STORAGE_KEY, extractApiError } from '../services/api';
+import { AUTH_STORAGE_KEY, extractApiError, onUnauthorizedResponse } from '../services/api';
 import { loginUser, signupUser, type AuthUser } from '../services/authService';
 
 interface StoredSession {
@@ -108,3 +108,19 @@ export const useAuthStore = create<AuthState>((set) => ({
     set({ token: null, user: null, error: null });
   },
 }));
+
+// Clear stale/invalid JWT sessions automatically on authenticated HTTP 401 responses.
+// Preserves the current page & selected match and prompts the user to sign in again.
+onUnauthorizedResponse((reason) => {
+  const { token, user } = useAuthStore.getState();
+  if (!token && !user) return;
+  persistSession(null);
+  useAuthStore.setState({
+    token: null,
+    user: null,
+    loading: false,
+    error: reason,
+    modalOpen: true,
+    modalMode: 'login',
+  });
+});

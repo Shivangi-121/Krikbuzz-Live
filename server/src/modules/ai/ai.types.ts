@@ -72,4 +72,7 @@ export interface AskTheMatchResponse {
   source: 'verified_match_data';
   aiUsed: boolean;
   model: string | null;
+  provider?: 'groq' | 'gemini' | null;
+  fallbackUsed?: boolean;
+  cacheHit?: boolean;
 }

@@ -126,6 +126,22 @@ export const envSchema = z.object({
     .max(86400000)
     .default(60000), // 1 min base backoff on 429
   PLAYER_ENRICHMENT_ADMIN_TOKEN: z.string().optional(),
+
+  // Gemini-powered AI Live Commentary Engine (separated from Groq Ask the Match)
+  COMMENTARY_AI_ENABLED: z
+    .enum(['true', 'false'])
+    .default('true')
+    .transform((value) => value === 'true'),
+  COMMENTARY_LANGUAGE: z.enum(['english', 'hindi', 'hinglish']).default('english'),
+  COMMENTARY_POLICY: z.enum(['highlights', 'all']).default('highlights'),
+  COMMENTARY_MAX_CONCURRENCY: z.coerce.number().int().min(1).max(10).default(1),
+  COMMENTARY_MAX_QUEUE_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+  COMMENTARY_MAX_PER_MATCH: z.coerce.number().int().min(1).max(500).default(40),
+  // Keep demo AI commentary DISABLED by default so simulated balls never drain AI quota.
+  DEMO_AI_COMMENTARY_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((value) => value === 'true'),
 }).superRefine((data, ctx) => {
   if (data.NODE_ENV === 'production') {
     if (!data.JWT_SECRET || data.JWT_SECRET.trim().length < 32) {

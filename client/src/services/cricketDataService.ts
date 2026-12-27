@@ -1,5 +1,6 @@
 import { apiClient } from './api';
 import type {
+  AICommentaryResponse,
   CricketDataStatusDTO,
   LiveMatchesApiResponse,
   NormalizedCommentary,
@@ -36,6 +37,13 @@ export async function fetchCricketCommentary(matchId: string): Promise<Normalize
     `/api/cricket/matches/${encodeURIComponent(matchId)}/commentary`
   );
   return response.data.commentary;
+}
+
+export async function fetchMatchAICommentary(matchId: string): Promise<AICommentaryResponse> {
+  const response = await apiClient.get<AICommentaryResponse>(
+    `/api/matches/${encodeURIComponent(matchId)}/commentary/ai`
+  );
+  return response.data;
 }
 
 export interface PlayerEnrichmentResponse {

@@ -12,7 +12,7 @@ import type {
 
 export interface SequencedRealtimeEvent<T = unknown> {
   seq: number;
-  type: 'cricket:live_matches' | 'ball' | 'match:ball' | 'chat:message';
+  type: 'cricket:live_matches' | 'ball' | 'match:ball' | 'chat:message' | 'commentary:ai';
   matchSource: MatchDataSource;
   matchId?: string;
   timestamp: string;
@@ -786,6 +786,16 @@ export class SocketHub {
 
   public broadcastChatMessage(matchId: string, payload: unknown): SequencedRealtimeEvent {
     const event = this.eventBuffer.append('chat:message', 'LIVE_PROVIDER', payload, matchId);
+    this.routeEventToRoom(matchId, event);
+    return event;
+  }
+
+  public broadcastAICommentary(
+    matchId: string,
+    payload: unknown,
+    matchSource: MatchDataSource = 'LIVE_PROVIDER'
+  ): SequencedRealtimeEvent {
+    const event = this.eventBuffer.append('commentary:ai', matchSource, payload, matchId);
     this.routeEventToRoom(matchId, event);
     return event;
   }

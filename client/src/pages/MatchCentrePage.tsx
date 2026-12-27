@@ -26,9 +26,11 @@ import {
   fetchCricketCommentary,
   fetchCricketMatchDetail,
   fetchCricketScorecard,
+  fetchMatchAICommentary,
   fetchPlayerEnrichment,
 } from '../services/cricketDataService';
 import type {
+  AICommentaryEvent,
   LiveMatchesApiResponse,
   NormalizedCommentary,
   NormalizedMatchDetail,
@@ -52,6 +54,8 @@ export function MatchCentrePage() {
   const [match, setMatch] = useState<NormalizedMatchDetail | null>(null);
   const [scorecard, setScorecard] = useState<NormalizedScorecard | null>(null);
   const [commentary, setCommentary] = useState<NormalizedCommentary | null>(null);
+  const [aiCommentary, setAICommentary] = useState<AICommentaryEvent[]>([]);
+  const [aiCommentaryLoading, setAICommentaryLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const audioPrefs = useAudioStore();
@@ -111,9 +115,26 @@ export function MatchCentrePage() {
     [id]
   );
 
+  const handleAICommentary = useCallback(
+    (incoming: AICommentaryEvent) => {
+      if (!id || incoming.matchId !== id) return;
+      setAICommentary((prev) => {
+        if (prev.some((item) => item.eventKey === incoming.eventKey)) return prev;
+        return [...prev, incoming].sort((a, b) => {
+          if (a.seq !== null && b.seq !== null) return a.seq - b.seq;
+          if (a.inningsNumber !== b.inningsNumber) return a.inningsNumber - b.inningsNumber;
+          if (a.overNumber !== b.overNumber) return a.overNumber - b.overNumber;
+          return a.ballNumber - b.ballNumber;
+        });
+      });
+    },
+    [id]
+  );
+
   const { socketState } = useLiveSocket({
     matchId: id,
     onLiveMatches: handleRealtimeUpdate,
+    onAICommentary: handleAICommentary,
   });
 
   useEffect(() => {
@@ -133,6 +154,25 @@ export function MatchCentrePage() {
         setScorecard(scorecardRes);
         setCommentary(commentaryRes);
         setError(null);
+
+        // Non-blocking historical AI commentary retrieval (strictly separated from provider commentary).
+        setAICommentaryLoading(true);
+        void fetchMatchAICommentary(id)
+          .then((res) => {
+            if (!cancelled) {
+              setAICommentary(res.events);
+            }
+          })
+          .catch(() => {
+            if (!cancelled) {
+              setAICommentary([]);
+            }
+          })
+          .finally(() => {
+            if (!cancelled) {
+              setAICommentaryLoading(false);
+            }
+          });
 
         // Non-blocking supplementary captain enrichment via cached Gemini + Google Search backend endpoint.
         void fetchPlayerEnrichment(id)
@@ -393,11 +433,21 @@ export function MatchCentrePage() {
             </section>
           )}
 
-          <CommentaryTimeline commentary={commentary} />
+          <CommentaryTimeline
+            commentary={commentary}
+            aiCommentary={aiCommentary}
+            aiLoading={aiCommentaryLoading}
+          />
         </div>
       )}
 
-      {activeTab === 'commentary' && <CommentaryTimeline commentary={commentary} />}
+      {activeTab === 'commentary' && (
+        <CommentaryTimeline
+          commentary={commentary}
+          aiCommentary={aiCommentary}
+          aiLoading={aiCommentaryLoading}
+        />
+      )}
 
       {activeTab === 'scorecard' && (
         <section className="space-y-4">

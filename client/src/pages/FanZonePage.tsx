@@ -123,7 +123,10 @@ export function FanZonePage() {
       setText('');
     } catch (err) {
       const { status, message } = extractApiError(err, 'Message could not be sent.');
-      if (status === 422) {
+      if (status === 401) {
+        setErrorKind('general');
+        setError('Your session expired or is invalid. Please sign in again to send messages.');
+      } else if (status === 422) {
         setErrorKind('moderation');
         setError(`Blocked by moderation: ${message}`);
       } else if (status === 429) {

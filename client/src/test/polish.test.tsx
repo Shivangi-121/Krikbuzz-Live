@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MatchStatisticsPanel } from '../components/scoreboard/MatchStatisticsPanel';
+import { CommentaryTimeline } from '../components/scoreboard/CommentaryTimeline';
 import { FavoriteButton } from '../components/ui/FavoriteButton';
 import { ShareMatchButton } from '../components/ui/ShareMatchButton';
 import { useFavoritesStore } from '../store/useFavoritesStore';
@@ -128,5 +129,39 @@ describe('UI Polish Features — Favourites, Share, and Match Statistics', () =>
     expect(screen.getByText(/Fours: 10 \(71%\)/)).toBeInTheDocument();
     expect(screen.getByText(/Sixes: 4 \(29%\)/)).toBeInTheDocument();
     expect(screen.getByText('Not applicable / unavailable')).toBeInTheDocument();
+  });
+
+  it('renders separated AI-generated commentary with language and event badges', () => {
+    render(
+      <CommentaryTimeline
+        commentary={null}
+        aiCommentary={[
+          {
+            eventKey: 'gemini:demo:seq:4',
+            matchId: 'demo',
+            inningsNumber: 1,
+            overNumber: 2,
+            ballNumber: 4,
+            seq: 4,
+            eventType: 'FOUR',
+            text: 'Kya shandaar boundary! Four runs added to India total.',
+            language: 'hinglish',
+            provider: 'gemini',
+            model: 'gemini-3.5-flash-lite',
+            source: 'ai_generated',
+            sourceProvider: 'demo_simulator',
+            createdAt: new Date().toISOString(),
+          },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('AI-Generated Commentary')).toBeInTheDocument();
+    expect(screen.getByText('AI Generated · Gemini')).toBeInTheDocument();
+    expect(screen.getByText('Hinglish')).toBeInTheDocument();
+    expect(screen.getByText('FOUR')).toBeInTheDocument();
+    expect(screen.getByRole('log')).toHaveTextContent(
+      'Kya shandaar boundary! Four runs added to India total.'
+    );
   });
 });

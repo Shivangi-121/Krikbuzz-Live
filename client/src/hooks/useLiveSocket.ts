@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { LiveMatchesApiResponse, MatchDataSource } from '../types/cricket';
+import type {
+  AICommentaryEvent,
+  LiveMatchesApiResponse,
+  MatchDataSource,
+} from '../types/cricket';
 
 export type SocketConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
 
@@ -12,8 +16,18 @@ interface SequencedLiveMatchesEvent {
   payload: LiveMatchesApiResponse;
 }
 
+interface SequencedAICommentaryEnvelope {
+  seq: number;
+  type: 'commentary:ai';
+  matchSource: MatchDataSource;
+  matchId?: string;
+  timestamp: string;
+  payload: AICommentaryEvent;
+}
+
 export interface UseLiveSocketOptions {
   onLiveMatches?: (payload: LiveMatchesApiResponse) => void;
+  onAICommentary?: (event: AICommentaryEvent) => void;
   matchId?: string;
 }
 
@@ -35,8 +49,10 @@ export function useLiveSocket(options: UseLiveSocketOptions = {}): UseLiveSocket
   const [lastSeq, setLastSeq] = useState(0);
   const lastSeqRef = useRef(0);
   const onLiveMatchesRef = useRef(options.onLiveMatches);
+  const onAICommentaryRef = useRef(options.onAICommentary);
 
   onLiveMatchesRef.current = options.onLiveMatches;
+  onAICommentaryRef.current = options.onAICommentary;
 
   useEffect(() => {
     const socket: Socket = io(SOCKET_URL, {
@@ -54,6 +70,13 @@ export function useLiveSocket(options: UseLiveSocketOptions = {}): UseLiveSocket
       lastSeqRef.current = event.seq;
       setLastSeq(event.seq);
       onLiveMatchesRef.current?.(event.payload);
+    };
+
+    const handleAICommentary = (envelope: SequencedAICommentaryEnvelope) => {
+      const payload = envelope?.payload;
+      if (!payload || !payload.eventKey) return;
+      if (options.matchId && payload.matchId !== options.matchId) return;
+      onAICommentaryRef.current?.(payload);
     };
 
     socket.on('connect', () => {
@@ -74,12 +97,14 @@ export function useLiveSocket(options: UseLiveSocketOptions = {}): UseLiveSocket
     });
 
     socket.on('cricket:live_matches', handleLiveMatches);
+    socket.on('commentary:ai', handleAICommentary);
 
     return () => {
       if (options.matchId) {
         socket.emit('match:unsubscribe', options.matchId);
       }
       socket.off('cricket:live_matches', handleLiveMatches);
+      socket.off('commentary:ai', handleAICommentary);
       socket.disconnect();
     };
   }, [options.matchId]);

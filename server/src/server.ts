@@ -8,9 +8,19 @@ import {
   sanitizeRedisError,
   type RedisConnectionBundle,
 } from './config/redis';
-import { CommentaryGeneratorService } from './modules/ai/commentaryGenerator.service';
+import {
+  AskMatchCacheService,
+  RedisAskMatchCacheStore,
+} from './modules/ai/askMatchCache.service';
 import { GroqClient } from './modules/ai/groq.client';
-import { MatchAssistantService } from './modules/ai/matchAssistant.service';
+import { PrismaBallCommentaryRepository } from './modules/commentary/commentary.repository';
+import { CommentaryEngineService } from './modules/commentary/commentaryEngine.service';
+import { GeminiCommentaryClient } from './modules/commentary/geminiCommentary.client';
+import {
+  buildVerifiedMatchFacts,
+  buildVerifiedMatchFactsFromDb,
+  MatchAssistantService,
+} from './modules/ai/matchAssistant.service';
 import { AuthService } from './modules/auth/auth.service';
 import { PrismaUserRepository } from './modules/auth/prismaUser.repository';
 import {
@@ -85,8 +95,12 @@ const playerResearchService = new PlayerResearchService({
   cooldownBaseMs: env.PLAYER_ENRICHMENT_COOLDOWN_BASE_MS,
 });
 
-const aiCommentaryGenerator = new CommentaryGeneratorService(groqClient);
-const matchAssistantService = new MatchAssistantService(groqClient);
+const geminiCommentaryClient = new GeminiCommentaryClient({
+  apiKey: env.GEMINI_API_KEY,
+  model: env.GEMINI_MODEL,
+  timeoutMs: env.GEMINI_TIMEOUT_MS,
+});
+const matchAssistantService = new MatchAssistantService(groqClient, geminiCommentaryClient);
 
 let socketHub: SocketHub | null = null;
 let leaderElector: LeaderElector | null = null;
@@ -94,6 +108,29 @@ let cricketSyncLeaderElector: LeaderElector | null = null;
 let reconcileLeaderElector: LeaderElector | null = null;
 let requireLeaderElection = false;
 let predictionServiceRef: PredictionService | null = null;
+
+// Dedicated Gemini AI live commentary engine (strictly separated from Groq Ask the Match).
+// Demo AI commentary is DISABLED by default (`DEMO_AI_COMMENTARY_ENABLED=false`).
+const commentaryEngine = new CommentaryEngineService({
+  client: geminiCommentaryClient,
+  repository: new PrismaBallCommentaryRepository(),
+  enabled: env.COMMENTARY_AI_ENABLED,
+  language: env.COMMENTARY_LANGUAGE,
+  policy: env.COMMENTARY_POLICY,
+  demoEnabled: env.DEMO_AI_COMMENTARY_ENABLED,
+  maxConcurrency: env.COMMENTARY_MAX_CONCURRENCY,
+  maxQueueSize: env.COMMENTARY_MAX_QUEUE_SIZE,
+  maxPerMatch: env.COMMENTARY_MAX_PER_MATCH,
+  canProcess: () => !requireLeaderElection || Boolean(leaderElector?.leader),
+  getFencingContext: () => leaderElector?.getFencingContext() ?? null,
+  onCommentaryPersisted: (record) => {
+    socketHub?.broadcastAICommentary(
+      record.matchId,
+      record,
+      record.matchId === env.SIMULATOR_MATCH_ID ? 'DEMO_SIMULATOR' : 'LIVE_PROVIDER'
+    );
+  },
+});
 
 const simulator = new BallSimulator({
   matchId: env.SIMULATOR_MATCH_ID,
@@ -123,20 +160,41 @@ const simulator = new BallSimulator({
         );
       });
     }
-    // Asynchronous AI commentary generation — never blocks score persistence.
-    aiCommentaryGenerator.enqueue({
-      eventKey: `${env.SIMULATOR_MATCH_ID}:${result.ball.seq}`,
-      battingTeam: result.innings.battingTeam,
-      bowlingTeam: result.innings.bowlingTeam,
-      inningsNumber: result.ball.inningsNumber,
-      overNumber: result.ball.overNumber,
-      ballInOver: result.ball.ballInOver,
-      batsmanRuns: result.ball.batsmanRuns,
-      extraRuns: result.ball.extraRuns,
-      extraType: result.ball.extraType,
-      isWicket: result.ball.isWicket,
-      wicketType: result.ball.wicketType,
-    });
+    // Route demo balls to Gemini commentary ONLY when explicitly enabled
+    // (`DEMO_AI_COMMENTARY_ENABLED=true`). Never consumes Groq Ask the Match quota.
+    if (env.DEMO_AI_COMMENTARY_ENABLED) {
+      const extraType =
+        result.ball.extraType === 'WIDE' ||
+        result.ball.extraType === 'NO_BALL' ||
+        result.ball.extraType === 'BYE' ||
+        result.ball.extraType === 'LEG_BYE'
+          ? result.ball.extraType
+          : null;
+      commentaryEngine.enqueueVerifiedDelivery(
+        {
+          matchId: env.SIMULATOR_MATCH_ID,
+          externalMatchId: null,
+          inningsNumber: result.ball.inningsNumber,
+          overNumber: result.ball.overNumber,
+          ballNumber: result.ball.ballInOver,
+          providerDeliveryId: null,
+          battingTeam: result.innings.battingTeam,
+          bowlingTeam: result.innings.bowlingTeam,
+          batter: null,
+          bowler: null,
+          batsmanRuns: result.ball.batsmanRuns,
+          extraRuns: result.ball.extraRuns,
+          extraType,
+          isWicket: result.ball.isWicket,
+          wicketType: result.ball.wicketType,
+          isEndOfOver: result.isEndOfOver,
+          eventTimestamp: new Date().toISOString(),
+          sourceProvider: 'demo_simulator',
+          seq: result.ball.seq,
+        },
+        { isDemo: true }
+      );
+    }
   },
 });
 
@@ -384,6 +442,13 @@ async function bootstrap(): Promise<void> {
         failClosed: env.NODE_ENV === 'production' || env.REDIS_REQUIRED === true,
       })
     : new InMemorySlidingWindowRateLimiter(env.AI_ASK_RATE_MAX, env.AI_ASK_RATE_WINDOW_MS);
+  const askCache = redisBundle
+    ? new AskMatchCacheService({
+        store: new RedisAskMatchCacheStore(redisBundle.commandClient),
+        liveStateTtlSeconds: 90,
+        stableTtlSeconds: 1800,
+      })
+    : undefined;
   const enrichmentRefreshRateLimiter = redisBundle
     ? new RedisSlidingWindowRateLimiter(redisBundle.commandClient, {
         keyPrefix: 'krikbuzz:ratelimit:enrichment-refresh',
@@ -406,6 +471,53 @@ async function bootstrap(): Promise<void> {
 const app = createApp({
     cricketDataService,
     matchAssistantService,
+    askCache,
+    commentaryEngine,
+    resolveAskDatabaseFacts: dbConnected
+      ? async (matchId: string) => {
+          const dbMatch = await prisma.match.findUnique({
+            where: { id: matchId },
+            select: {
+              id: true,
+              title: true,
+              status: true,
+              statusText: true,
+              tournament: true,
+              format: true,
+              venue: true,
+              currentInnings: true,
+              source: true,
+              externalId: true,
+              innings: {
+                orderBy: { inningsNumber: 'asc' },
+                select: {
+                  inningsNumber: true,
+                  battingTeam: true,
+                  totalRuns: true,
+                  wickets: true,
+                  legalBalls: true,
+                },
+              },
+            },
+          });
+          if (!dbMatch) return null;
+
+          // For synced PROVIDER matches, prefer live SportScore details + scorecard.
+          if (dbMatch.source === 'PROVIDER' && dbMatch.externalId) {
+            try {
+              const liveMatch = await cricketDataService.getMatchDetails(dbMatch.externalId);
+              const liveScorecard = await cricketDataService
+                .getScorecard(dbMatch.externalId)
+                .catch(() => null);
+              return buildVerifiedMatchFacts(liveMatch, liveScorecard);
+            } catch {
+              // Fall back to persisted PostgreSQL snapshot if provider detail lookup fails.
+            }
+          }
+
+          return buildVerifiedMatchFactsFromDb(dbMatch);
+        }
+      : undefined,
     playerResearchService,
     playerEnrichmentAdminToken: env.PLAYER_ENRICHMENT_ADMIN_TOKEN,
     askRateLimiter,
@@ -567,6 +679,7 @@ const app = createApp({
             cricketScheduler.stop(),
             simulator.stop(),
             reconciliationScheduler.stop(),
+            commentaryEngine.stop(),
           ]);
         },
       },

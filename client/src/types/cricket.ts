@@ -119,6 +119,33 @@ export interface NormalizedCommentary {
   lastSyncedAt: string;
 }
 
+export type AICommentaryLanguage = 'english' | 'hindi' | 'hinglish';
+
+export interface AICommentaryEvent {
+  eventKey: string;
+  matchId: string;
+  inningsNumber: number;
+  overNumber: number;
+  ballNumber: number;
+  seq: number | null;
+  eventType: string;
+  text: string;
+  language: AICommentaryLanguage;
+  provider: 'gemini';
+  model: string;
+  source: 'ai_generated';
+  sourceProvider: string;
+  createdAt: string;
+}
+
+export interface AICommentaryResponse {
+  matchId: string;
+  provider: 'gemini';
+  available: boolean;
+  message: string | null;
+  events: AICommentaryEvent[];
+}
+
 export interface NormalizedPlayer {
   id: string;
   name: string;

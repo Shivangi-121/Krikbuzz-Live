@@ -3,6 +3,16 @@ import axios from 'axios';
 const baseURL = import.meta.env.VITE_API_URL || 'http://localhost:5000';
 const AUTH_STORAGE_KEY = 'krikbuzz_auth_session';
 
+type UnauthorizedListener = (reason: string) => void;
+const unauthorizedListeners = new Set<UnauthorizedListener>();
+
+export function onUnauthorizedResponse(listener: UnauthorizedListener): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
 /**
  * Reads stored JWT bearer token cleanly without importing the Zustand store (avoids cycles).
  */
@@ -38,6 +48,24 @@ apiClient.interceptors.request.use((config) => {
   }
   return config;
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error: unknown) => {
+    if (axios.isAxiosError(error) && error.response?.status === 401) {
+      const requestUrl = String(error.config?.url ?? '');
+      const hadAuthHeader = Boolean(error.config?.headers?.Authorization);
+      // Only invalidate stored sessions on authenticated endpoints (never on failed /login or /signup).
+      if (hadAuthHeader && !requestUrl.includes('/api/auth/')) {
+        const reason = 'Your session expired or is no longer valid. Please sign in again.';
+        for (const listener of unauthorizedListeners) {
+          listener(reason);
+        }
+      }
+    }
+    return Promise.reject(error);
+  }
+);
 
 /**
  * Extracts a clean, user-friendly error message from Axios / network errors.

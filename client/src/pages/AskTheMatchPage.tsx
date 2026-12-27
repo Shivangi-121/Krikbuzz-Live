@@ -1,5 +1,5 @@
-import { Bot, Send, ShieldCheck, Sparkles } from 'lucide-react';
-import { type FormEvent, useCallback, useEffect, useState } from 'react';
+import { Bot, RotateCcw, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Badge } from '../components/ui/Badge';
 import { MatchSelector } from '../components/ui/MatchSelector';
 import { extractApiError } from '../services/api';
@@ -20,9 +20,11 @@ export function AskTheMatchPage() {
   const [matchesLoading, setMatchesLoading] = useState(true);
 
   const [question, setQuestion] = useState('');
+  const [lastQuestion, setLastQuestion] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [response, setResponse] = useState<AskMatchResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
 
   const loadMatches = useCallback(async () => {
     setMatchesLoading(true);
@@ -46,29 +48,51 @@ export function AskTheMatchPage() {
     void loadMatches();
   }, [loadMatches]);
 
+  // Reset response/error and invalidate any in-flight request when switching matches.
+  useEffect(() => {
+    requestIdRef.current += 1;
+    setResponse(null);
+    setError(null);
+    setSubmitting(false);
+  }, [selectedMatchId]);
+
   const runQuestion = async (text: string) => {
     const trimmed = text.trim();
     if (!selectedMatchId || trimmed.length < 3 || submitting) return;
 
+    const reqId = requestIdRef.current + 1;
+    requestIdRef.current = reqId;
+    setLastQuestion(trimmed);
     setSubmitting(true);
     setError(null);
     try {
       const answer = await askTheMatch(selectedMatchId, trimmed);
+      if (requestIdRef.current !== reqId) return;
+      if (!answer?.answer?.trim()) {
+        setError('AI returned an empty answer. Please try again.');
+        setResponse(null);
+        return;
+      }
       setResponse(answer);
     } catch (err) {
+      if (requestIdRef.current !== reqId) return;
       const { status, message } = extractApiError(
         err,
         'Unable to reach Ask the Match right now.'
       );
       if (status === 429) {
-        setError(`Rate limit reached: ${message}`);
+        setError(`Rate limit or quota reached: ${message}`);
+      } else if (status === 504) {
+        setError(`Request timed out: ${message}`);
       } else if (status === 503) {
         setError(`AI service temporarily unavailable: ${message}`);
       } else {
         setError(message);
       }
     } finally {
-      setSubmitting(false);
+      if (requestIdRef.current === reqId) {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -132,6 +156,7 @@ export function AskTheMatchPage() {
             onChange={(e) => setQuestion(e.target.value)}
             minLength={3}
             maxLength={300}
+            aria-label="Ask a question about the match"
             placeholder="Ask about score, top scorer, wickets, or match situation..."
             className="flex-1 rounded-xl border border-slate-700 bg-slate-950/80 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none"
           />
@@ -145,12 +170,34 @@ export function AskTheMatchPage() {
           </button>
         </form>
 
+        {submitting && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-5 flex items-center gap-2.5 rounded-xl border border-emerald-400/20 bg-slate-950/60 px-4 py-3 text-xs text-emerald-200"
+          >
+            <Bot className="h-4 w-4 motion-safe:animate-pulse" />
+            <span>Analyzing verified match data…</span>
+          </div>
+        )}
+
         {error && (
           <div
             role="alert"
-            className="mt-5 rounded-xl border border-rose-500/35 bg-rose-500/15 p-4 text-sm text-rose-200"
+            className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-500/15 p-4 text-sm text-rose-200"
           >
-            {error}
+            <span className="min-w-0 flex-1">{error}</span>
+            {lastQuestion && selectedMatchId && (
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void runQuestion(lastQuestion)}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-300/40 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Retry
+              </button>
+            )}
           </div>
         )}
 
@@ -160,9 +207,12 @@ export function AskTheMatchPage() {
               <Badge variant={response.aiUsed ? 'green' : 'yellow'}>
                 <Bot className="h-3 w-3" />
                 {response.aiUsed
-                  ? `AI Interpretation · ${response.model ?? 'Groq'}`
+                  ? response.provider === 'gemini' || response.fallbackUsed
+                    ? 'Answered by Gemini'
+                    : 'Answered by Groq'
                   : 'Verified Stats Only'}
               </Badge>
+              {response.cacheHit && <Badge variant="slate">Cached answer</Badge>}
               <Badge variant="slate">source: {response.source}</Badge>
             </div>
             <p className="text-sm leading-relaxed text-slate-100">{response.answer}</p>

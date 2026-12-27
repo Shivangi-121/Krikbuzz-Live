@@ -45,6 +45,9 @@ export interface AskMatchResponse {
   source: string;
   aiUsed: boolean;
   model: string | null;
+  provider?: 'groq' | 'gemini' | null;
+  fallbackUsed?: boolean;
+  cacheHit?: boolean;
 }
 
 export async function fetchLeaderboard(matchId: string): Promise<LeaderboardResponse> {
@@ -86,7 +89,8 @@ export async function askTheMatch(
 ): Promise<AskMatchResponse> {
   const res = await apiClient.post<AskMatchResponse>(
     `/api/matches/${encodeURIComponent(matchId)}/ask`,
-    { question }
+    { question },
+    { timeout: 20_000 }
   );
   return res.data;
 }
